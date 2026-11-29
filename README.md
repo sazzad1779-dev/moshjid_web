@@ -239,6 +239,10 @@ vite.config.js   Vite config — /api proxied to :3001 in dev
 - **Login says "Invalid PIN"** — check `ADMIN_PINS` / `COLLECTOR_PINS` are set correctly
   (comma-separated, no spaces) in the environment.
 
+## Batch transaction entry
+
+Apply `migrations/002_transaction_batches.sql` to the database before deploying the batch feature. In **Admin → Transactions → Add multiple**, enter up to 50 transactions and save them together. The migration stores batch IDs so retrying a save cannot duplicate its transactions.
+
 ## Mobile API
 
 The standalone **Mosque Finance Mobile** Expo project uses `/api/mobile/v1`. The existing web PIN login continues to serve the website. Mobile staff sign in with Supabase Auth and an active staff profile.

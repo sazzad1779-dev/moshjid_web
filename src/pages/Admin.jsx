@@ -20,7 +20,7 @@ const DUE_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
 function TransactionForm({ enteredBy, onSaved }) {
   const { role } = useAuth()
   const today = new Date().toISOString().split('T')[0]
-  const empty = { date: today, type: 'income', category: '', description: '', amount: '', paymentMethod: '', notes: '', donorName: '', memberId: '', createMember: false, dueMonths: [], dueYear: Number(today.slice(0, 4)) }
+  const empty = { date: today, type: 'income', category: '', description: '', amount: '', paymentMethod: 'cash', notes: '', donorName: '', memberId: '', createMember: false, dueMonths: [], dueYear: Number(today.slice(0, 4)) }
   const [form, setForm] = useState(empty)
   const [status, setStatus] = useState(null)
   const [errMsg, setErrMsg] = useState('')

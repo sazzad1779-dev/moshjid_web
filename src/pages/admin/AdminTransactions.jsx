@@ -5,6 +5,7 @@ import { formatDate, formatMonthLabel, formatTaka } from '../../utils/formatters
 import useAdminResource from '../../hooks/useAdminResource.js'
 import useMetadata from '../../hooks/useMetadata.js'
 import AdminActionDialog from './AdminActionDialog.jsx'
+import AdminTransactionBatch from './AdminTransactionBatch.jsx'
 import { getRequestErrorMessage, readJsonResponse } from '../../utils/requestErrors.js'
 import {
   EmptyState, PAGE_SIZE, PageTitle, Pagination, TransactionTable,
@@ -18,7 +19,7 @@ const EMPTY_TRANSACTION = {
   category: '',
   amount: '',
   note: '',
-  paymentMethod: '',
+  paymentMethod: 'cash',
   donorName: '',
   memberId: null,
   dueMonths: [],
@@ -32,9 +33,11 @@ export default function AdminTransactions({ transactionForm }) {
   const [queryInput, setQueryInput] = useState('')
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
+  const [category, setCategory] = useState('all')
   const [sort, setSort] = useState('recently-added')
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
+  const [addingBatch, setAddingBatch] = useState(false)
   const [editing, setEditing] = useState(null)
   const [editForm, setEditForm] = useState(EMPTY_TRANSACTION)
   const [mutationStatus, setMutationStatus] = useState('idle')
@@ -45,8 +48,10 @@ export default function AdminTransactions({ transactionForm }) {
   const [editMemberSuggestions, setEditMemberSuggestions] = useState([])
   const [editMemberSearchStatus, setEditMemberSearchStatus] = useState('idle')
   const [editMemberSearchError, setEditMemberSearchError] = useState('')
-  const { data, status, error, refetch } = useAdminResource('transactions', { q: query, type, sort, page, pageSize: PAGE_SIZE, member, dueMonth })
+  const { data, status, error, refetch } = useAdminResource('transactions', { q: query, type, category, sort, page, pageSize: PAGE_SIZE, member, dueMonth })
   const { data: metadata, status: metadataStatus, error: metadataError } = useMetadata()
+  const categoryOptions = metadata?.transactionCategories || []
+  const categories = [...new Set(categoryOptions.filter(item => type === 'all' || item.type === type).map(item => item.name))]
   const transactions = data?.rows || []
   const pageCount = Math.max(1, Math.ceil((data?.total || 0) / (data?.pageSize || PAGE_SIZE)))
 
@@ -95,6 +100,12 @@ export default function AdminTransactions({ transactionForm }) {
     setPage(1)
   }
 
+  const changeType = value => {
+    setType(value)
+    if (value !== 'all' && !categoryOptions.some(item => item.type === value && item.name === category)) setCategory('all')
+    setPage(1)
+  }
+
   const startEditing = transaction => {
     setEditing(transaction)
     setEditForm({
@@ -103,7 +114,7 @@ export default function AdminTransactions({ transactionForm }) {
       category: transaction.category === 'Uncategorized' ? '' : transaction.category || '',
       amount: String(transaction.amount ?? ''),
       note: transaction.note || '',
-      paymentMethod: transaction.paymentMethod || '',
+      paymentMethod: transaction.paymentMethod || EMPTY_TRANSACTION.paymentMethod,
       donorName: transaction.memberName || transaction.donorName || '',
       memberId: transaction.memberId,
       dueMonths: transaction.dueMonths || [],
@@ -173,8 +184,27 @@ export default function AdminTransactions({ transactionForm }) {
       <PageTitle
         title="Transactions"
         description="Find, add, and manage income and expense records."
-        action={transactionForm && <button type="button" className="admin-button admin-button--primary" onClick={() => setAdding(current => !current)}>{adding ? <X size={16} /> : <Plus size={16} />}{adding ? 'Close form' : 'Add transaction'}</button>}
+        action={transactionForm && (
+          <div className="admin-batch-tools">
+            <button type="button" className="admin-button admin-button--quiet" onClick={() => setAddingBatch(true)}><Plus size={16} /> Add multiple</button>
+            <button type="button" className="admin-button admin-button--primary" onClick={() => setAdding(current => !current)}>{adding ? <X size={16} /> : <Plus size={16} />}{adding ? 'Close form' : 'Add transaction'}</button>
+          </div>
+        )}
       />
+      {transactionForm && (
+        <AdminTransactionBatch
+          open={addingBatch}
+          onClose={() => setAddingBatch(false)}
+          onSaved={count => {
+            refetch()
+            setAddingBatch(false)
+            setSaveMessage(`${count} transaction${count === 1 ? '' : 's'} saved.`)
+          }}
+          metadata={metadata}
+          metadataStatus={metadataStatus}
+          metadataError={metadataError}
+        />
+      )}
       {dueMonth && (
         <div className="admin-data-status">
           <span>Showing payments applied to {formatMonthLabel(dueMonth)}. The transaction date is when the payment was recorded.</span>
@@ -183,31 +213,41 @@ export default function AdminTransactions({ transactionForm }) {
             setQuery('')
             setQueryInput('')
             setType('all')
+            setCategory('all')
           }}>View all transactions</Link>
         </div>
       )}
       {mutationError && !editing && <div className="admin-data-status admin-data-status--error" role="alert">{mutationError}</div>}
       {saveMessage && <div className="admin-data-status admin-data-status--success" role="status">{saveMessage}</div>}
-      {status === 'loading' && <div className="admin-data-status" role="status">Loading transactions…</div>}
-      {status === 'error' && <div className="admin-data-status admin-data-status--error" role="alert"><span>We couldn’t load the transaction list. {error}</span><button type="button" className="admin-button admin-button--quiet" onClick={refetch}>Retry</button></div>}
-      {status === 'ready' && (
-        <section className="admin-panel admin-list-panel">
-          <form className="admin-toolbar" onSubmit={applySearch}>
-            <label className="admin-search"><Search size={17} /><input value={queryInput} onChange={event => setQueryInput(event.target.value)} placeholder="Search description, member, or receipt..." /></label>
-            <select aria-label="Filter transactions by type" disabled={metadataStatus !== 'ready'} value={type} onChange={event => { setType(event.target.value); setPage(1) }}><option value="all">All types</option>{(metadata?.transactionTypes || []).map(value => <option key={value} value={value}>{value}</option>)}</select>
-            <select aria-label="Sort transactions" value={sort} onChange={event => { setSort(event.target.value); setPage(1) }}>
-              <option value="recently-added">Recently added</option>
-              <option value="transaction-date">Transaction date</option>
-            </select>
-            <button type="submit" className="admin-button admin-button--primary">Search</button>
-            <div className="admin-result-count">{data.total} records</div>
-          </form>
-          {transactions.length
-            ? <TransactionTable scrollLabel="Transactions table" transactions={transactions} onEdit={startEditing} onDelete={setRemoving} />
-            : <EmptyState icon={ArrowLeftRight} title="No transactions found" description="There are no records matching these filters." />}
-          <Pagination page={page} pageCount={pageCount} total={data.total} pageSize={data.pageSize} onChange={setPage} />
-        </section>
-      )}
+      <section className="admin-panel admin-list-panel">
+        <form className="admin-toolbar admin-transaction-toolbar" onSubmit={applySearch}>
+          <label className="admin-search"><Search size={17} /><input value={queryInput} onChange={event => setQueryInput(event.target.value)} placeholder="Search description, member, or receipt..." /></label>
+          <select aria-label="Filter transactions by type" disabled={metadataStatus !== 'ready'} value={type} onChange={event => changeType(event.target.value)}>
+            <option value="all">All types</option>
+            {(metadata?.transactionTypes || []).map(value => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+          </select>
+          <select aria-label="Filter transactions by category" disabled={metadataStatus !== 'ready'} value={category} onChange={event => { setCategory(event.target.value); setPage(1) }}>
+            <option value="all">All categories</option>
+            {categories.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>
+          <select aria-label="Sort transactions" value={sort} onChange={event => { setSort(event.target.value); setPage(1) }}>
+            <option value="recently-added">Recently added</option>
+            <option value="transaction-date">Transaction date</option>
+          </select>
+          <button type="submit" className="admin-button admin-button--primary">Search</button>
+          {status === 'ready' && <div className="admin-result-count">{data.total} records</div>}
+        </form>
+        {status === 'loading' && <div className="admin-data-status" role="status">Loading transactions…</div>}
+        {status === 'error' && <div className="admin-data-status admin-data-status--error" role="alert"><span>We couldn’t load the transaction list. {error}</span><button type="button" className="admin-button admin-button--quiet" onClick={refetch}>Retry</button></div>}
+        {status === 'ready' && (
+          <>
+            {transactions.length
+              ? <TransactionTable scrollLabel="Transactions table" transactions={transactions} onEdit={startEditing} onDelete={setRemoving} />
+              : <EmptyState icon={ArrowLeftRight} title="No transactions found" description="There are no records matching these filters." />}
+            <Pagination page={page} pageCount={pageCount} total={data.total} pageSize={data.pageSize} onChange={setPage} />
+          </>
+        )}
+      </section>
       {removing && (
         <AdminActionDialog
           danger

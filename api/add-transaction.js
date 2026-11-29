@@ -88,18 +88,34 @@ async function createAuthUser(name) {
 
 export async function resolveProfile(pool, name, role) {
   const found = await pool.query(
-    'SELECT id FROM profiles WHERE full_name = $1 ORDER BY created_at DESC LIMIT 1',
-    [name]
+    `SELECT id FROM profiles WHERE full_name = $1
+       AND role::text = $2 AND status::text = 'active' AND is_deleted = false
+       ORDER BY created_at DESC LIMIT 1`,
+    [name, role === 'admin' ? 'admin' : 'collector']
   )
   if (found.rows[0]) return found.rows[0].id
 
-  const userId = await createAuthUser(name)
-  const dbRole = role === 'admin' ? 'admin' : 'collector'
-  await pool.query(
-    `INSERT INTO profiles (id, full_name, role, status)
-     VALUES ($1, $2, $3::user_role, 'active'::user_status)`,
-    [userId, name, dbRole]
+  const collision = await pool.query('SELECT 1 FROM profiles WHERE full_name = $1 LIMIT 1', [name])
+  const staffName = collision.rowCount ? `${name} (PIN ${role})` : name
+  const staff = await pool.query(
+    `SELECT id FROM profiles WHERE full_name = $1 AND role::text = $2
+       AND status::text = 'active' AND is_deleted = false LIMIT 1`,
+    [staffName, role === 'admin' ? 'admin' : 'collector']
   )
+  if (staff.rows[0]) return staff.rows[0].id
+  // A member can have the same display name as a PIN account. Give the new
+  // staff auth identity its own address instead of reusing that member.
+  const userId = await createAuthUser(`${role}-${name}-${crypto.randomUUID()}`)
+  const dbRole = role === 'admin' ? 'admin' : 'collector'
+  const inserted = await pool.query(
+    `INSERT INTO profiles (id, full_name, role, status)
+     VALUES ($1, $2, $3::user_role, 'active'::user_status)
+     ON CONFLICT (id) DO UPDATE SET full_name = EXCLUDED.full_name,
+       role = EXCLUDED.role, status = EXCLUDED.status
+     RETURNING id`,
+    [userId, staffName, dbRole]
+  )
+  if (!inserted.rows[0]) throw new Error('Could not create the PIN staff profile: a profile name conflict prevented insertion.')
   return userId
 }
 

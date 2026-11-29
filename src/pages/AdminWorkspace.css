@@ -372,6 +372,14 @@
   border-bottom: 1px solid var(--c-border);
 }
 
+.admin-transaction-toolbar {
+  flex-wrap: wrap;
+}
+
+.admin-transaction-toolbar > select {
+  max-width: min(100%, 220px);
+}
+
 .admin-overview-filters {
   display: grid;
   grid-template-columns: minmax(130px, 2fr) minmax(100px, 1fr) minmax(115px, 1fr) repeat(2, minmax(122px, 1fr)) auto auto;
@@ -1234,6 +1242,82 @@
   justify-content: flex-end;
   gap: 8px;
   margin-top: 5px;
+}
+
+.admin-batch-dialog {
+  width: min(calc(100% - 24px), 1110px);
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  overflow: auto;
+}
+
+.admin-batch-dialog::backdrop {
+  background: rgba(11, 24, 16, 0.5);
+}
+
+.admin-batch-fields {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.admin-batch-tools,
+.admin-batch-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-batch-footer {
+  justify-content: space-between;
+}
+
+.admin-batch-apply {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-batch-table {
+  min-width: 850px;
+}
+
+.admin-batch-table td {
+  padding: 7px;
+  vertical-align: top;
+}
+
+.admin-batch-table input[inputmode='decimal'] {
+  min-width: 90px;
+}
+
+.admin-batch-member-results {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.admin-batch-details {
+  width: min(100%, 400px);
+  white-space: normal;
+}
+
+.admin-batch-details > label,
+.admin-batch-details > div {
+  margin-block: 8px;
+}
+
+.admin-batch-error {
+  color: var(--c-expense);
+}
+
+.admin-batch-row-error > td {
+  background: color-mix(in srgb, var(--c-expense) 9%, var(--c-surface));
 }
 
 @media (max-width: 1120px) {

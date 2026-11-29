@@ -94,9 +94,8 @@ export default async function handler(req, res) {
       return
     }
 
-    let role = null
-    if (ADMIN_PINS.includes(pin)) role = 'admin'
-    else if (COLLECTOR_PINS.includes(pin)) role = 'collector'
+    const identity = pinIdentity(pin)
+    const role = identity?.role
 
     if (!role) {
       res.status(401).json({ error: 'Invalid PIN' })
@@ -105,7 +104,7 @@ export default async function handler(req, res) {
 
     const token = await new SignJWT({
       role,
-      ...(role === 'collector' ? { name: COLLECTOR_PIN_NAMES[pin] || COLLECTOR_DEFAULT_NAME } : {})
+      ...(role === 'collector' ? { name: identity.name } : {})
     })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
