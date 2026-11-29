@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS monthly_due_payments (
   transaction_id text NOT NULL,
   monthly_due_id uuid NOT NULL REFERENCES monthly_dues (id) ON DELETE CASCADE,
   amount_paid    numeric NOT NULL CHECK (amount_paid >= 0),
+  is_automatic   boolean NOT NULL DEFAULT false,
   PRIMARY KEY (transaction_id, monthly_due_id)
 );
 

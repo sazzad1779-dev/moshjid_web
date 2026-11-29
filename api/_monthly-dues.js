@@ -30,6 +30,7 @@ export async function recalculateMonthlyDues(client, dueIds) {
   await client.query(
     `DELETE FROM monthly_dues md
       WHERE md.id = ANY($1::uuid[])
+        AND md.status::text <> 'waived'
         AND NOT EXISTS (
           SELECT 1 FROM transactions t
            WHERE t.monthly_due_id = md.id
@@ -57,7 +58,11 @@ export async function recalculateMonthlyDues(client, dueIds) {
                   SELECT SUM(t.amount)
                     FROM transactions t
                     LEFT JOIN transaction_categories tc ON tc.id = t.category_id
-                   WHERE t.monthly_due_id = md.id
+                   WHERE (t.monthly_due_id = md.id OR (
+                     t.monthly_due_id IS NULL AND t.member_id = md.member_id
+                     AND t.date >= md.period AND t.date < md.period + interval '1 month'
+                     AND NOT EXISTS (SELECT 1 FROM monthly_due_payments mdp WHERE mdp.transaction_id = t.id::text)
+                   ))
                      AND tc.type::text = 'income'
                      AND regexp_replace(lower(btrim(tc.name)), 'hadiya$', 'hadya') = 'imam hadya'
                      AND t.status::text = 'confirmed'
@@ -96,10 +101,86 @@ export async function recalculateMonthlyDues(client, dueIds) {
   )
 }
 
+async function allocateOldestDues(client, transactionId, transaction, recurringAmount) {
+  // shortcut: extend up to 100 years past existing dues, use explicit months for larger advances.
+  const { rows } = await client.query(
+    `WITH member_payments AS (
+       SELECT t.id::text AS id, t.date, t.amount, t.monthly_due_id
+         FROM transactions t
+         JOIN transaction_categories tc ON tc.id = t.category_id
+        WHERE t.member_id = $1::uuid AND t.id::text <> $2
+          AND t.status::text = 'confirmed' AND NOT COALESCE(t.is_deleted, false)
+          AND tc.type::text = 'income'
+          AND regexp_replace(lower(btrim(tc.name)), 'hadiya$', 'hadya') = 'imam hadya'
+     ), payments AS (
+       SELECT md.period, mdp.amount_paid AS amount
+         FROM member_payments t
+         JOIN monthly_due_payments mdp ON mdp.transaction_id = t.id
+         JOIN monthly_dues md ON md.id = mdp.monthly_due_id
+       UNION ALL
+       SELECT COALESCE(md.period, date_trunc('month', t.date)::date), t.amount
+         FROM member_payments t
+         LEFT JOIN monthly_dues md ON md.id = t.monthly_due_id
+        WHERE NOT EXISTS (SELECT 1 FROM monthly_due_payments mdp WHERE mdp.transaction_id = t.id)
+     ), paid AS (
+       SELECT period, SUM(amount) AS amount FROM payments GROUP BY period
+     ), bounds AS (
+       SELECT LEAST(date_trunc('month', $3::date)::date, (SELECT MIN(period) FROM paid),
+                    MIN(period)) AS first_month,
+              GREATEST(date_trunc('month', $3::date)::date, (SELECT MAX(period) FROM paid),
+                       MAX(period)) AS last_month
+         FROM monthly_dues WHERE member_id = $1::uuid
+     ), balances AS (
+       SELECT month.value::date AS period,
+              GREATEST(COALESCE($5::numeric, md.amount_due, 0) - COALESCE(paid.amount, 0), 0) AS balance
+         FROM bounds
+         CROSS JOIN LATERAL generate_series(first_month::timestamp,
+           last_month + LEAST(COALESCE(CEIL($4::numeric / $5::numeric), 1), 1200)::int * interval '1 month',
+           interval '1 month') AS month(value)
+         LEFT JOIN monthly_dues md ON md.member_id = $1::uuid AND md.period = month.value::date
+         LEFT JOIN paid ON paid.period = month.value::date
+        WHERE md.status::text IS DISTINCT FROM 'waived'
+     ), assigned AS (
+       SELECT period,
+              LEAST(balance, GREATEST($4::numeric - COALESCE(
+                SUM(balance) OVER (ORDER BY period ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0), 0)) AS amount
+         FROM balances
+     ), allocations AS (
+       SELECT period, SUM(amount) AS amount
+         FROM (
+           SELECT period, amount FROM assigned WHERE amount > 0
+           UNION ALL
+           SELECT (SELECT MIN(period) FROM balances WHERE period >= date_trunc('month', $3::date)),
+                  $4::numeric - COALESCE(SUM(amount), 0)
+             FROM assigned
+           HAVING $5::numeric IS NULL
+         ) portions
+        WHERE amount > 0
+        GROUP BY period
+     ), dues AS (
+       INSERT INTO monthly_dues (member_id, period, amount_due, amount_paid, status, due_date)
+       SELECT $1::uuid, period, COALESCE($5::numeric, 0), 0, 'unpaid'::due_status,
+              (period + interval '1 month - 1 day')::date
+         FROM allocations
+        WHERE (SELECT SUM(amount) FROM allocations) = $4::numeric
+       ON CONFLICT (member_id, period)
+       DO UPDATE SET amount_due = COALESCE($5::numeric, monthly_dues.amount_due), updated_at = NOW()
+       RETURNING id, period
+     )
+     INSERT INTO monthly_due_payments (transaction_id, monthly_due_id, amount_paid, is_automatic)
+     SELECT $2, dues.id, allocations.amount, true
+       FROM dues JOIN allocations USING (period)
+     RETURNING monthly_due_id::text AS id`,
+    [transaction.member_id, String(transactionId), transaction.date, transaction.amount, recurringAmount]
+  )
+  if (!rows.length) throw new Error('Invalid automatic allocation. Select the months to apply this payment to.')
+  return rows.map(row => row.id)
+}
+
 export async function syncMonthlyDueForTransaction(client, transactionId, requestedPeriods) {
   const result = await client.query(
     `SELECT t.id::text AS id, t.member_id::text AS member_id,
-            t.monthly_due_id::text AS monthly_due_id, t.date,
+            t.monthly_due_id::text AS monthly_due_id, t.date::text AS date,
             t.amount,
             t.status::text AS status, COALESCE(t.is_deleted, false) AS is_deleted,
             tc.type::text AS type, tc.name AS category_name,
@@ -116,7 +197,7 @@ export async function syncMonthlyDueForTransaction(client, transactionId, reques
 
   const oldDueId = transaction.monthly_due_id
   const existingPayments = await client.query(
-    `SELECT mdp.monthly_due_id::text AS due_id, md.period::text AS period
+    `SELECT mdp.monthly_due_id::text AS due_id, md.period::text AS period, mdp.is_automatic
        FROM monthly_due_payments mdp
        JOIN monthly_dues md ON md.id = mdp.monthly_due_id
       WHERE mdp.transaction_id = $1`,
@@ -144,6 +225,23 @@ export async function syncMonthlyDueForTransaction(client, transactionId, reques
 
   if (hasExplicitPeriods && !canTrackPayment) {
     throw new Error('Invalid month selection: select a member for a confirmed Imam Hadya income payment')
+  }
+
+  if (transaction.member_id && (canTrackPayment || oldDueIds.some(Boolean))) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [transaction.member_id])
+  }
+
+  if (canTrackPayment && !hasRequestedPeriods && existingPayments.rows.some(row => row.is_automatic)) {
+    await recalculateMonthlyDues(client, oldDueIds)
+    return oldDueIds.find(Boolean) || null
+  }
+
+  if (canTrackPayment && hasRequestedPeriods && !hasExplicitPeriods) {
+    await client.query('DELETE FROM monthly_due_payments WHERE transaction_id = $1', [String(transactionId)])
+    const dueIds = await allocateOldestDues(client, transactionId, transaction, recurringAmount)
+    await client.query('UPDATE transactions SET monthly_due_id = NULL WHERE id::text = $1', [String(transactionId)])
+    await recalculateMonthlyDues(client, [...oldDueIds, ...dueIds])
+    return dueIds[0]
   }
 
   const newDueIds = []

@@ -112,7 +112,7 @@ async function snapshot(req, res, account) {
              SELECT array_agg(EXTRACT(MONTH FROM d.period)::int ORDER BY d.period) AS months,
                     EXTRACT(YEAR FROM min(d.period))::int AS year
                FROM monthly_due_payments p JOIN monthly_dues d ON d.id = p.monthly_due_id
-              WHERE p.transaction_id = t.id::text
+              WHERE p.transaction_id = t.id::text AND NOT p.is_automatic
            ) allocation ON true
           WHERE t.is_deleted = false AND ($1::uuid IS NULL OR t.collector_id = $1 OR t.entered_by = $1)
           ORDER BY t.date DESC, t.id`, [collector]

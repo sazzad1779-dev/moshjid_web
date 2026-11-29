@@ -245,7 +245,8 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                                       })}
                                     </div>
                                     {row.dueMonths.length > 0 && <label>Dues year (defaults to transaction year)<input inputMode="numeric" maxLength={4} placeholder={row.date.slice(0, 4)} value={row.dueYear} onChange={event => set({ dueYear: event.target.value })} /></label>}
-                                    <small>{row.donorName.trim() && !row.memberId ? 'A typed name uses an existing matching member or creates one.' : 'Without a month selection, dues use the transaction date.'}</small>
+                                    <small>Without a month selection, the payment covers the oldest unpaid dues first.</small>
+                                    {row.donorName.trim() && !row.memberId && <small> A typed name uses an existing matching member or creates one.</small>}
                                   </>
                                 )}
                               </details>

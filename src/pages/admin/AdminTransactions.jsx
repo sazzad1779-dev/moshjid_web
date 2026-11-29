@@ -130,9 +130,10 @@ export default function AdminTransactions({ transactionForm }) {
 
   const saveEdit = async event => {
     event.preventDefault()
-    const { memberId, ...fields } = editForm
+    const { memberId, dueMonths, ...fields } = editForm
+    const amount = Number(editForm.amount)
     const resolveTypedMember = isMonthlyDueCategory && !memberId && fields.donorName.trim() !== ''
-    if (isMonthlyDueCategory && !memberId && !resolveTypedMember && (editing.memberId || fields.dueMonths.length)) {
+    if (isMonthlyDueCategory && !memberId && !resolveTypedMember && (editing.memberId || dueMonths.length)) {
       setMutationError('Enter a member name to assign this payment to monthly dues.')
       return
     }
@@ -146,10 +147,13 @@ export default function AdminTransactions({ transactionForm }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...fields,
+          ...((dueMonths.length || editing.dueMonths?.length || amount !== editing.amount
+            || fields.date !== editing.date || fields.type !== editing.type || fields.category !== editing.category
+            || memberId !== editing.memberId || resolveTypedMember) && { dueMonths }),
           ...((memberId !== editing.memberId || resolveTypedMember) && { memberId }),
           donorName: memberId ? '' : fields.donorName,
           id: editing.id,
-          amount: Number(editForm.amount),
+          amount,
         }),
       })
       await readJsonResponse(response, 'We couldn’t save this transaction. Try again. If the problem continues, contact the site administrator.')
@@ -312,7 +316,7 @@ export default function AdminTransactions({ transactionForm }) {
                         <summary title={editForm.dueMonths.map(month => MONTH_NAMES[month - 1]).join(', ')}>
                           {editForm.dueMonths.length
                             ? `${editForm.dueMonths.length} month${editForm.dueMonths.length === 1 ? '' : 's'} selected`
-                            : 'Use transaction date month'}
+                            : 'Apply to oldest unpaid dues'}
                         </summary>
                         <div className="admin-transaction-month-options">
                           {MONTH_NAMES.map((month, index) => {
@@ -334,7 +338,7 @@ export default function AdminTransactions({ transactionForm }) {
                       </details>
                       <small>{editForm.dueMonths.length
                         ? 'Choose a member to assign this payment to the selected months.'
-                        : 'If no month is selected, the transaction date month is used.'}</small>
+                        : 'Without a month selection, the payment covers the oldest unpaid dues first.'}</small>
                     </label>
                     {editForm.dueMonths.length > 0 && (
                       <label>Year for selected months<input type="number" min="2000" max="2200" required value={editForm.dueYear} onChange={event => updateForm('dueYear', event.target.value)} /></label>

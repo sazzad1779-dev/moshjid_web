@@ -192,13 +192,14 @@ supports one `resource`:
   existing `Imam Hadiya` spelling) when a monthly amount is configured. Later months
   through the current month are calculated for display. When creating or editing a
   qualifying transaction, admins can select one or more due months and a year; the
-  payment is split across those months. If no month is selected, the transaction date
-  determines the due month. Explicit allocations are stored in `monthly_due_payments`;
-  date-based payments use the transaction's `monthly_due_id` link. Admins can `POST` to
+  payment is split across those months. Without a selection, new payments cover the
+  oldest outstanding balance first and continue into later months. For a member with
+  no dues history, the transaction month starts the schedule. Apply
+  `migrations/003_automatic_dues_allocations.sql` before deploying. Admins can `POST` to
   `resource=dues-refresh` to process existing confirmed Imam Hadya transactions whose
   `monthly_due_id` is null. The refresh creates or finds the due for each transaction's
   month, links the transaction, and recalculates the linked due. Transactions already
-  linked or explicitly allocated are left alone.
+  linked or allocated are left alone.
 
 The response shape depends on the selected resource. `GET` requests only read data;
 admin transaction `PATCH` and `DELETE` requests update transactions and synchronize

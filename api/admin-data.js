@@ -130,13 +130,13 @@ const TRANSACTION_SELECT = `
            SELECT array_agg(EXTRACT(MONTH FROM md.period)::int ORDER BY md.period)
              FROM monthly_due_payments mdp
              JOIN monthly_dues md ON md.id = mdp.monthly_due_id
-            WHERE mdp.transaction_id = t.id::text
+            WHERE mdp.transaction_id = t.id::text AND NOT mdp.is_automatic
          ), ARRAY[]::int[]) AS due_months,
          (
            SELECT EXTRACT(YEAR FROM MIN(md.period))::int
              FROM monthly_due_payments mdp
              JOIN monthly_dues md ON md.id = mdp.monthly_due_id
-            WHERE mdp.transaction_id = t.id::text
+            WHERE mdp.transaction_id = t.id::text AND NOT mdp.is_automatic
          ) AS due_year,
          t.receipt_number
     FROM transactions t

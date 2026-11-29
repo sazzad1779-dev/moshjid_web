@@ -308,7 +308,7 @@ function TransactionForm({ enteredBy, onSaved }) {
                 >
                   {form.dueMonths.length
                     ? `${form.dueMonths.length} month${form.dueMonths.length === 1 ? '' : 's'} selected`
-                    : 'Use transaction date month'}
+                    : 'Apply to oldest unpaid dues'}
                 </summary>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, padding: '4px 14px 14px' }}>
                   {DUE_MONTHS.map((month, index) => {
@@ -331,7 +331,7 @@ function TransactionForm({ enteredBy, onSaved }) {
               <small style={{ display: 'block', marginTop: 6, color: 'var(--c-muted)', fontSize: 12 }}>
                 {form.dueMonths.length
                   ? 'The payment is applied to the selected months in order. Without a monthly amount, it is split evenly.'
-                  : 'If no month is selected, the transaction date month is used.'}
+                  : 'Without a month selection, the payment covers the oldest unpaid dues first.'}
               </small>
             </div>
             {form.dueMonths.length > 0 && (
