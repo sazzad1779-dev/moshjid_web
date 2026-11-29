@@ -101,14 +101,11 @@ export async function recalculateMonthlyDues(client, dueIds) {
   )
 }
 
-async function allocateOldestDues(client, transactionId, transaction, recurringAmount) {
-  // shortcut: extend up to 100 years past existing dues, use explicit months for larger advances.
-  const { rows } = await client.query(
-    `WITH member_payments AS (
+const paymentHistory = `WITH member_payments AS (
        SELECT t.id::text AS id, t.date, t.amount, t.monthly_due_id
          FROM transactions t
          JOIN transaction_categories tc ON tc.id = t.category_id
-        WHERE t.member_id = $1::uuid AND t.id::text <> $2
+        WHERE t.member_id = $1::uuid AND t.id::text IS DISTINCT FROM $2::text
           AND t.status::text = 'confirmed' AND NOT COALESCE(t.is_deleted, false)
           AND tc.type::text = 'income'
           AND regexp_replace(lower(btrim(tc.name)), 'hadiya$', 'hadya') = 'imam hadya'
@@ -122,9 +119,15 @@ async function allocateOldestDues(client, transactionId, transaction, recurringA
          FROM member_payments t
          LEFT JOIN monthly_dues md ON md.id = t.monthly_due_id
         WHERE NOT EXISTS (SELECT 1 FROM monthly_due_payments mdp WHERE mdp.transaction_id = t.id)
+       UNION ALL
+       SELECT previous.period, previous.amount
+         FROM jsonb_to_recordset($6::jsonb) AS previous(period date, amount numeric)
      ), paid AS (
        SELECT period, SUM(amount) AS amount FROM payments GROUP BY period
-     ), bounds AS (
+     )`
+
+// shortcut: extend up to 100 years past existing dues, use explicit months for larger advances.
+const automaticAllocation = `${paymentHistory}, bounds AS (
        SELECT LEAST(date_trunc('month', $3::date)::date, (SELECT MIN(period) FROM paid),
                     MIN(period)) AS first_month,
               GREATEST(date_trunc('month', $3::date)::date, (SELECT MAX(period) FROM paid),
@@ -157,7 +160,51 @@ async function allocateOldestDues(client, transactionId, transaction, recurringA
          ) portions
         WHERE amount > 0
         GROUP BY period
-     ), dues AS (
+     )`
+
+const explicitAmount = (amount, rate) => `CASE WHEN ${rate} IS NULL
+    THEN ROUND(${amount} * periods.ordinal / periods.period_count, 2)
+      - ROUND(${amount} * (periods.ordinal - 1) / periods.period_count, 2)
+    ELSE GREATEST(${amount} - ${rate} * (periods.ordinal - 1), 0)
+      - CASE WHEN periods.ordinal = periods.period_count THEN 0
+          ELSE GREATEST(${amount} - ${rate} * periods.ordinal, 0)
+        END
+  END`
+
+export async function previewMonthlyDues(client, payment, previous) {
+  const { memberId, date, amount, monthlyAmount, periods } = payment
+  const rate = Number(monthlyAmount) > 0 ? monthlyAmount : null
+  const allocation = periods.length ? `${paymentHistory}, periods AS (
+    SELECT period, ordinal, count(*) OVER () AS period_count
+      FROM unnest($7::date[]) WITH ORDINALITY AS selected(period, ordinal)
+  ), allocations AS (
+    SELECT period, ${explicitAmount('$4::numeric', '$5::numeric')} AS amount
+      FROM periods WHERE $3::date IS NOT NULL
+  )` : automaticAllocation
+  const values = [memberId, null, date, amount, rate, JSON.stringify(previous)]
+  if (periods.length) values.push(periods)
+  const { rows } = await client.query(
+    `${allocation}
+     SELECT a.period::text, a.amount::text,
+            CASE WHEN md.status::text = 'waived' THEN 'waived'
+                 WHEN COALESCE($5::numeric, md.amount_due, 0) <= 0 THEN 'applied'
+                 WHEN COALESCE(paid.amount, 0) + a.amount >= COALESCE($5::numeric, md.amount_due)
+                   THEN 'paid'
+                 ELSE 'partial'
+             END AS status
+       FROM allocations a
+       LEFT JOIN paid ON paid.period = a.period
+       LEFT JOIN monthly_dues md ON md.member_id = $1::uuid AND md.period = a.period
+      ${periods.length ? '' : 'WHERE (SELECT SUM(amount) FROM allocations) = $4::numeric'}
+      ORDER BY a.period`,
+    values
+  )
+  return rows
+}
+
+async function allocateOldestDues(client, transactionId, transaction, recurringAmount) {
+  const { rows } = await client.query(
+    `${automaticAllocation}, dues AS (
        INSERT INTO monthly_dues (member_id, period, amount_due, amount_paid, status, due_date)
        SELECT $1::uuid, period, COALESCE($5::numeric, 0), 0, 'unpaid'::due_status,
               (period + interval '1 month - 1 day')::date
@@ -171,7 +218,7 @@ async function allocateOldestDues(client, transactionId, transaction, recurringA
      SELECT $2, dues.id, allocations.amount, true
        FROM dues JOIN allocations USING (period)
      RETURNING monthly_due_id::text AS id`,
-    [transaction.member_id, String(transactionId), transaction.date, transaction.amount, recurringAmount]
+    [transaction.member_id, String(transactionId), transaction.date, transaction.amount, recurringAmount, '[]']
   )
   if (!rows.length) throw new Error('Invalid automatic allocation. Select the months to apply this payment to.')
   return rows.map(row => row.id)
@@ -266,14 +313,7 @@ export async function syncMonthlyDueForTransaction(client, transactionId, reques
          INSERT INTO monthly_due_payments (transaction_id, monthly_due_id, amount_paid)
          SELECT $1,
                 periods.due_id,
-                CASE WHEN $4::numeric IS NULL
-                  THEN ROUND($2::numeric * periods.ordinal / periods.period_count, 2)
-                    - ROUND($2::numeric * (periods.ordinal - 1) / periods.period_count, 2)
-                  ELSE GREATEST($2::numeric - $4::numeric * (periods.ordinal - 1), 0)
-                    - CASE WHEN periods.ordinal = periods.period_count THEN 0
-                        ELSE GREATEST($2::numeric - $4::numeric * periods.ordinal, 0)
-                      END
-                END
+                ${explicitAmount('$2::numeric', '$4::numeric')}
            FROM periods
          ON CONFLICT (transaction_id, monthly_due_id)
          DO UPDATE SET amount_paid = EXCLUDED.amount_paid`,

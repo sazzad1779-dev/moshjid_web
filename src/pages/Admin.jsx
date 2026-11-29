@@ -6,6 +6,7 @@ import ChartShell from '../components/ChartShell.jsx'
 import PageHeading from '../components/PageHeading.jsx'
 import Kpi from '../components/Kpi.jsx'
 import TableShell from '../components/TableShell.jsx'
+import DuesPaymentPreview, { duesPreviewPayment, useDuesPreviews } from '../components/DuesPaymentPreview.jsx'
 import { useAuth } from '../hooks/useAuth.js'
 import { useCollectorData } from '../hooks/useCollectorData.js'
 import useMetadata from '../hooks/useMetadata.js'
@@ -100,6 +101,7 @@ function TransactionForm({ enteredBy, onSaved }) {
   const categories = categoryRows.filter(item => item.type === selectedType).map(item => item.name)
   const isMonthlyDueCategory = selectedType === 'income' && /^imam hadi?ya$/i.test(form.category.trim())
   const hasSelectedMonths = isMonthlyDueCategory && form.dueMonths.length > 0
+  const [duesPreview] = useDuesPreviews([duesPreviewPayment(form, isMonthlyDueCategory)])
   const paymentMethods = metadata?.paymentMethods || []
   const selectedPaymentMethod = paymentMethods.includes(form.paymentMethod) ? form.paymentMethod : paymentMethods[0] || ''
   const userStatuses = metadata?.userStatuses || []
@@ -363,6 +365,8 @@ function TransactionForm({ enteredBy, onSaved }) {
             </select>
           </div>
         </div>
+
+        {isMonthlyDueCategory && <DuesPaymentPreview preview={duesPreview} />}
 
         <div>
           <label style={lbl}>Additional Notes / অতিরিক্ত মন্তব্য</label>

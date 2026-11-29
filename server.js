@@ -15,6 +15,7 @@ const handlers = {
   'admin-data':    (await import('./api/admin-data.js')).default,
   'add-transaction': (await import('./api/add-transaction.js')).default,
   'add-transaction-batch': (await import('./api/add-transaction-batch.js')).default,
+  'dues-preview':     (await import('./api/dues-preview.js')).default,
   'member-search':  (await import('./api/member-search.js')).default,
   'options':          (await import('./api/options.js')).default,
 }

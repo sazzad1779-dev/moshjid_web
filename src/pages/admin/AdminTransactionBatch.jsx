@@ -1,9 +1,11 @@
 import React, { Fragment, useEffect, useRef, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
+import DuesPaymentPreview, { duesPreviewPayment, useDuesPreviews } from '../../components/DuesPaymentPreview.jsx'
 import { getRequestErrorMessage, readJsonResponse } from '../../utils/requestErrors.js'
 import { MONTHS } from './AdminShared.jsx'
 
 const taka = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const isDuesRow = row => row.type === 'income' && /^imam hadi?ya$/i.test(row.category.trim())
 
 function newRow(previous = {}, key = 1) {
   return {
@@ -86,6 +88,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
   const [submission, setSubmission] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  const duesPreviews = useDuesPreviews(open ? rows.map(row => duesPreviewPayment(row, isDuesRow(row))) : [])
 
   useEffect(() => {
     const element = dialog.current
@@ -200,7 +203,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                   <tbody>
                     {rows.map((row, index) => {
                       const number = index + 1
-                      const isDue = row.type === 'income' && /^imam hadi?ya$/i.test(row.category.trim())
+                      const isDue = isDuesRow(row)
                       const rowError = error?.row === number
                       const set = fields => update(row.key, fields)
                       return (
@@ -250,6 +253,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                                   </>
                                 )}
                               </details>
+                              {isDue && <DuesPaymentPreview preview={duesPreviews[index]} />}
                               {rowError && <p className="admin-batch-error" role="alert">Row {number}. {error.message}</p>}
                             </td>
                           </tr>
