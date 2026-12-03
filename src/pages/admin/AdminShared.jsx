@@ -3,7 +3,7 @@ import {
   ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Bell, ChevronLeft, ChevronRight, Pencil, Trash2,
 } from 'lucide-react'
 import PageHeading from '../../components/PageHeading.jsx'
-import { formatDate, formatTaka } from '../../utils/formatters.js'
+import { formatDate, formatDuesAllocation, formatDuesAmount } from '../../utils/formatters.js'
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 export const INITIAL_SETTINGS = {
@@ -52,10 +52,17 @@ export function TransactionTable({ transactions, compact = false, onEdit, onDele
         <tbody>{transactions.map((transaction, index) => (
           <tr key={transaction.id || `${transaction.date}-${index}`}>
             <td className="admin-nowrap">{formatDate(transaction.date)}</td>
-            <td><div className="admin-description">{transaction.note || '—'}</div>{(transaction.memberName || transaction.donorName) && <small className="admin-mono">{transaction.memberName || transaction.donorName}</small>}{transaction.id && <small className="admin-mono"> · #{transaction.id}</small>}</td>
+            <td>
+              <div className="admin-description">{transaction.description || transaction.note || '—'}</div>
+              {(transaction.memberName || transaction.donorName) && <small className="admin-mono">{transaction.memberName || transaction.donorName}</small>}
+              {transaction.receiptNumber && <div><small className="admin-mono">Receipt {transaction.receiptNumber}</small></div>}
+              {transaction.allocations?.length > 0 && (
+                <div><small>{transaction.allocations.map(formatDuesAllocation).join(', ')}</small></div>
+              )}
+            </td>
             <td>{transaction.category || 'Uncategorized'}</td>
             <td><span className={`admin-type admin-type--${transaction.type || 'other'}`}>{transaction.type === 'income' ? <ArrowDownLeft size={14} /> : transaction.type === 'expense' ? <ArrowUpRight size={14} /> : <ArrowLeftRight size={14} />}{transaction.type || 'other'}</span></td>
-            <td className={`admin-align-right admin-amount ${transaction.type === 'income' ? 'is-income' : transaction.type === 'expense' ? 'is-expense' : ''}`}>{formatTaka(transaction.amount)}</td>
+            <td className={`admin-align-right admin-amount ${transaction.type === 'income' ? 'is-income' : transaction.type === 'expense' ? 'is-expense' : ''}`}>{formatDuesAmount(transaction.amount)}</td>
             {canManage && <td><div className="admin-row-actions">{onEdit && <button type="button" className="admin-icon-button" aria-label={`Edit transaction ${transaction.id}`} onClick={() => onEdit(transaction)} disabled={actionsDisabled}><Pencil size={15} /></button>}{onDelete && <button type="button" className="admin-icon-button admin-icon-button--danger" aria-label={`Delete transaction ${transaction.id}`} onClick={() => onDelete(transaction)} disabled={actionsDisabled}><Trash2 size={15} /></button>}</div></td>}
           </tr>
         ))}</tbody>

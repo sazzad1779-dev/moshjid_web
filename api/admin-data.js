@@ -1,7 +1,8 @@
+import { transactionDescription } from './_transaction-description.js'
 import { getPool } from './_db.js'
 import { getEnumValues } from './_enum-values.js'
 import { applyCors, verifySession } from './_security.js'
-import { recalculateMonthlyDues, syncMonthlyDueForTransaction } from './_monthly-dues.js'
+import { parseAdvanceThrough, recalculateMonthlyDues, syncMonthlyDueForTransaction } from './_monthly-dues.js'
 import { resolveMemberProfile } from './_members.js'
 
 const PAGE_SIZE_MAX = 50
@@ -61,7 +62,7 @@ function addTransactionFilters(searchParams, params) {
           WHERE mdp.transaction_id = t.id::text AND md.period = ${period} AND mdp.amount_paid > 0
         )
         OR (
-          t.date >= ${period} AND t.date < ${period} + INTERVAL '1 month'
+          COALESCE(legacy_due.period, date_trunc('month', t.date)::date) = ${period}
           AND NOT EXISTS (SELECT 1 FROM monthly_due_payments mdp WHERE mdp.transaction_id = t.id::text)
         )
       )`
@@ -103,6 +104,8 @@ function mapTransaction(row) {
     category: row.category || 'Uncategorized',
     amount: Number(row.amount),
     note: row.note || '',
+    description: transactionDescription(row.note, row.category, row.type),
+    allocations: row.allocations || [],
     status: row.status,
     paymentMethod: row.payment_method || 'cash',
     donorName: row.donor_name || '',
@@ -138,10 +141,24 @@ const TRANSACTION_SELECT = `
              JOIN monthly_dues md ON md.id = mdp.monthly_due_id
             WHERE mdp.transaction_id = t.id::text AND NOT mdp.is_automatic
          ) AS due_year,
-         t.receipt_number
+         t.receipt_number,
+         CASE WHEN t.status::text = 'confirmed' AND t.member_id IS NOT NULL
+                   AND tc.type::text = 'income'
+                   AND regexp_replace(lower(btrim(tc.name)), 'hadiya$', 'hadya') = 'imam hadya'
+              THEN COALESCE((
+                SELECT json_agg(json_build_object('period', md.period::text, 'amount', mdp.amount_paid::text) ORDER BY md.period)
+                  FROM monthly_due_payments mdp JOIN monthly_dues md ON md.id = mdp.monthly_due_id
+                 WHERE mdp.transaction_id = t.id::text AND mdp.amount_paid > 0
+              ), json_build_array(json_build_object(
+                'period', COALESCE(legacy_due.period, date_trunc('month', t.date)::date)::text,
+                'amount', t.amount::text
+              )))
+              ELSE '[]'::json
+          END AS allocations
     FROM transactions t
     LEFT JOIN transaction_categories tc ON tc.id = t.category_id
-    LEFT JOIN profiles p ON p.id = t.member_id`
+    LEFT JOIN profiles p ON p.id = t.member_id
+    LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id`
 
 async function getTransactionInput(pool, body) {
   const { id, date, type, category, amount, note, paymentMethod, donorName, memberId, dueMonths } = body || {}
@@ -185,7 +202,8 @@ async function getTransactionInput(pool, body) {
     type,
     category: category.trim(),
     amount: parsedAmount,
-    note: note.trim(),
+    note: transactionDescription(note, category, type),
+    advanceThrough: parseAdvanceThrough(body.advanceThrough, date),
     paymentMethod,
     donorName: memberId ? null : donorName.trim() || null,
     memberId,
@@ -408,7 +426,10 @@ async function updateTransaction(pool, body) {
       await client.query('ROLLBACK')
       return false
     }
-    await syncMonthlyDueForTransaction(client, result.rows[0].id, transaction.duePeriods)
+    if (transaction.advanceThrough && (!transaction.duePeriods || transaction.duePeriods.length)) {
+      throw new Error('Invalid advance month. Use automatic dues allocation.')
+    }
+    await syncMonthlyDueForTransaction(client, result.rows[0].id, transaction.duePeriods, transaction.advanceThrough)
     await client.query('COMMIT')
     return true
   } catch (error) {
@@ -536,6 +557,7 @@ async function getTransactions(pool, searchParams, resource) {
        FROM transactions t
        LEFT JOIN transaction_categories tc ON tc.id = t.category_id
        LEFT JOIN profiles p ON p.id = t.member_id
+       LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id
       WHERE ${where}`,
     params
   )
@@ -792,8 +814,10 @@ async function getDuesMatrix(pool, searchParams) {
   const pageSize = getIntegerParam(searchParams, 'pageSize', 25, 1, 100)
   const search = (searchParams.get('search') || '').trim()
   if (search.length > 100) throw new Error('Invalid search')
+  const member = searchParams.get('member')
+  if (member !== null && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(member)) throw new Error('Invalid member')
 
-  const totalResult = await pool.query(
+  const totalResult = member ? null : await pool.query(
     `SELECT count(*) FILTER (
               WHERE $1::text IS NULL
                  OR p.full_name ILIKE '%' || $1 || '%'
@@ -819,8 +843,6 @@ async function getDuesMatrix(pool, searchParams) {
         )`,
     [search || null]
   )
-  const total = totalResult.rows[0].total
-  const memberCount = totalResult.rows[0].member_count
 
   const membersResult = await pool.query(
     `SELECT p.id::text AS id, p.full_name AS member_name, p.member_code,
@@ -828,7 +850,9 @@ async function getDuesMatrix(pool, searchParams) {
        FROM profiles p
       WHERE p.role::text = 'member'
         AND COALESCE(p.is_deleted, false) = false
+        AND ($4::uuid IS NULL OR p.id = $4::uuid)
         AND (
+          $4::uuid IS NOT NULL OR
           (p.status::text = 'active' AND p.approval_status::text = 'approved')
           OR EXISTS (
             SELECT 1
@@ -847,10 +871,12 @@ async function getDuesMatrix(pool, searchParams) {
           OR COALESCE(p.phone, '') ILIKE '%' || $1 || '%')
       ORDER BY p.full_name ASC
       LIMIT $2 OFFSET $3`,
-    [search || null, pageSize, (page - 1) * pageSize]
+    [search || null, pageSize, (page - 1) * pageSize, member]
   )
 
   const memberIds = membersResult.rows.map(row => row.id)
+  const total = totalResult?.rows[0].total ?? memberIds.length
+  const memberCount = totalResult?.rows[0].member_count ?? memberIds.length
 
   const duesResult = memberIds.length
     ? await pool.query(
@@ -870,9 +896,12 @@ async function getDuesMatrix(pool, searchParams) {
   const startsResult = memberIds.length
     ? await pool.query(
         `WITH periods AS (
-           SELECT t.member_id, date_trunc('month', t.date)::date AS period
+           SELECT member_id, period FROM monthly_dues WHERE member_id = ANY($1::uuid[])
+           UNION ALL
+           SELECT t.member_id, COALESCE(legacy_due.period, date_trunc('month', t.date)::date) AS period
              FROM transactions t
              LEFT JOIN transaction_categories tc ON tc.id = t.category_id
+             LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id
             WHERE t.status::text = 'confirmed'
               AND COALESCE(t.is_deleted, false) = false
               AND t.member_id = ANY($1::uuid[])
@@ -909,18 +938,19 @@ async function getDuesMatrix(pool, searchParams) {
     ? await pool.query(
         `WITH payments AS (
            SELECT t.member_id,
-                  EXTRACT(MONTH FROM t.date)::int AS month,
+                  EXTRACT(MONTH FROM COALESCE(legacy_due.period, t.date))::int AS month,
                   t.amount::numeric AS amount_paid,
                   t.date AS payment_date
              FROM transactions t
              JOIN transaction_categories tc ON tc.id = t.category_id
+             LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id
             WHERE tc.type::text = 'income'
               AND regexp_replace(lower(btrim(tc.name)), 'hadiya$', 'hadya') = 'imam hadya'
               AND t.status::text = 'confirmed'
               AND COALESCE(t.is_deleted, false) = false
               AND t.member_id = ANY($1::uuid[])
-              AND t.date >= make_date($2, 1, 1)
-              AND t.date < make_date($2 + 1, 1, 1)
+              AND COALESCE(legacy_due.period, t.date) >= make_date($2, 1, 1)
+              AND COALESCE(legacy_due.period, t.date) < make_date($2 + 1, 1, 1)
               AND NOT EXISTS (
                 SELECT 1 FROM monthly_due_payments mdp WHERE mdp.transaction_id = t.id::text
               )
@@ -998,7 +1028,8 @@ async function getDuesMatrix(pool, searchParams) {
       const stored = storedMonths[month]
       const amountDue = stored?.amountDue ?? Number(row.monthly_amount || 0)
       const amountPaid = payments[month]?.amountPaid || 0
-      if (amountDue <= 0 && amountPaid <= 0) continue
+      const isFuture = year * 12 + month > currentDate.getFullYear() * 12 + currentDate.getMonth() + 1
+      if ((isFuture || amountDue <= 0) && amountPaid <= 0 && stored?.status !== 'waived') continue
       const status = stored?.status === 'waived'
         ? 'waived'
         : amountPaid >= amountDue
@@ -1049,17 +1080,20 @@ async function getDuesMatrix(pool, searchParams) {
 
   const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December']
 
-  const summaryResult = await pool.query(
+  const summaryResult = member ? null : await pool.query(
     `WITH starts AS (
        SELECT member_id, MIN(period)::date AS first_period
          FROM (
-           SELECT t.member_id, date_trunc('month', t.date)::date AS period
+           SELECT md.member_id, md.period FROM monthly_dues md WHERE md.period < make_date($1 + 1, 1, 1)
+           UNION ALL
+           SELECT t.member_id, COALESCE(legacy_due.period, date_trunc('month', t.date)::date) AS period
              FROM transactions t
              LEFT JOIN transaction_categories tc ON tc.id = t.category_id
              JOIN profiles p ON p.id = t.member_id AND p.role::text = 'member'
+             LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id
             WHERE t.status::text = 'confirmed'
               AND COALESCE(t.is_deleted, false) = false
-              AND t.date < make_date($1 + 1, 1, 1)
+              AND COALESCE(legacy_due.period, t.date) < make_date($1 + 1, 1, 1)
               AND NOT EXISTS (
                 SELECT 1 FROM monthly_due_payments mdp WHERE mdp.transaction_id = t.id::text
               )
@@ -1105,15 +1139,16 @@ async function getDuesMatrix(pool, searchParams) {
      payment_totals AS (
        SELECT member_id, period, SUM(amount_paid)::numeric AS amount_paid
          FROM (
-           SELECT t.member_id, date_trunc('month', t.date)::date AS period,
+           SELECT t.member_id, COALESCE(legacy_due.period, date_trunc('month', t.date)::date) AS period,
                   t.amount::numeric AS amount_paid
              FROM transactions t
              JOIN transaction_categories tc ON tc.id = t.category_id
+             LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id
             WHERE tc.type::text = 'income'
               AND regexp_replace(lower(btrim(tc.name)), 'hadiya$', 'hadya') = 'imam hadya'
               AND t.status::text = 'confirmed'
               AND COALESCE(t.is_deleted, false) = false
-              AND t.date < make_date($1 + 1, 1, 1)
+              AND COALESCE(legacy_due.period, t.date) < make_date($1 + 1, 1, 1)
               AND NOT EXISTS (
                 SELECT 1 FROM monthly_due_payments mdp WHERE mdp.transaction_id = t.id::text
               )
@@ -1156,7 +1191,8 @@ async function getDuesMatrix(pool, searchParams) {
               0
             )::numeric AS balance
        FROM monthly
-      WHERE amount_due > 0 OR amount_paid > 0`,
+      WHERE (amount_due > 0 OR amount_paid > 0)
+        AND (period <= date_trunc('month', CURRENT_DATE) OR amount_paid > 0)`,
     [year]
   )
 
@@ -1171,9 +1207,9 @@ async function getDuesMatrix(pool, searchParams) {
     pageCount: Math.max(1, Math.ceil(total / pageSize)),
     summary: {
       memberCount,
-      totalDue: Number(summaryResult.rows[0].total_due),
-      totalPaid: Number(summaryResult.rows[0].total_paid),
-      balance: Number(summaryResult.rows[0].balance),
+      totalDue: Number(summaryResult?.rows[0].total_due ?? members[0]?.totalDue ?? 0),
+      totalPaid: Number(summaryResult?.rows[0].total_paid ?? members[0]?.totalPaid ?? 0),
+      balance: Number(summaryResult?.rows[0].balance ?? members[0]?.balance ?? 0),
     },
   }
 }

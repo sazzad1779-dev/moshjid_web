@@ -1,9 +1,10 @@
+import { transactionDescription } from './_transaction-description.js'
 import { createHash } from 'node:crypto'
 import { jwtVerify } from 'jose'
 import { getPool } from './_db.js'
 import { getEnumValues } from './_enum-values.js'
 import { getSecret, applyCors, readSessionToken } from './_security.js'
-import { syncMonthlyDueForTransaction } from './_monthly-dues.js'
+import { parseAdvanceThrough, syncMonthlyDueForTransaction } from './_monthly-dues.js'
 import { resolveMemberProfile } from './_members.js'
 
 const SUPABASE_URL = process.env.SUPABASE_URL
@@ -228,11 +229,15 @@ export async function submitTransaction(body, res, session, submission = null) {
       profileId = await resolveProfile(pool, collectorName, session.role)
     }
     const collectorId = session.role === 'collector' ? profileId : null
+    const advanceThrough = parseAdvanceThrough(body.advanceThrough, date)
+    if (advanceThrough && (dueMonths.length || !isImamHadyaIncome || (!selectedMemberId && !donor))) {
+      throw new Error('Invalid advance month. Use automatic dues allocation with a member.')
+    }
     const combinedNote = [description, notes].filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()).join(' | ')
 
     const payloadHash = submission && createHash('sha256').update(JSON.stringify([
       date, type, category, description, amount, paymentMethod, notes, donorName,
-      memberId, createMember, dueMonths, dueYear,
+      memberId, createMember, dueMonths, dueYear, ...(advanceThrough ? [advanceThrough] : []),
     ])).digest('hex')
     const client = await pool.connect()
     let inserted = null
@@ -300,12 +305,12 @@ export async function submitTransaction(body, res, session, submission = null) {
                    'confirmed'::transaction_status, $6::uuid, $7::uuid, $8, $9, $10::uuid)
            ON CONFLICT (receipt_number) DO NOTHING
            RETURNING id, receipt_number`,
-          [date, categoryId, submission ? amount : parsedAmount, combinedNote, method, profileId, collectorId, receiptNumber, selectedMemberId ? null : donor, selectedMemberId]
+          [date, categoryId, submission ? amount : parsedAmount, transactionDescription(combinedNote, category, type), method, profileId, collectorId, receiptNumber, selectedMemberId ? null : donor, selectedMemberId]
         )
         inserted = rows[0]
       }
       if (!inserted) throw new Error('Could not allocate a unique receipt number')
-      await syncMonthlyDueForTransaction(client, inserted.id, selectedDuePeriods)
+      await syncMonthlyDueForTransaction(client, inserted.id, selectedDuePeriods, advanceThrough)
       response = { success: true, id: inserted.id, receiptNumber: inserted.receipt_number, memberId: selectedMemberId, newMember: isNewMember }
       if (submission) {
         await client.query(

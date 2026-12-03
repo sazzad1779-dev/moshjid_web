@@ -1,8 +1,9 @@
+import { transactionDescription } from './_transaction-description.js'
 import { createHash, randomInt } from 'node:crypto'
 import { getPool } from './_db.js'
 import { getEnumValues } from './_enum-values.js'
 import { resolveMemberProfile } from './_members.js'
-import { syncMonthlyDueForTransaction } from './_monthly-dues.js'
+import { parseAdvanceThrough, syncMonthlyDueForTransaction } from './_monthly-dues.js'
 import { applyCors, verifySession } from './_security.js'
 import { resolveProfile } from './add-transaction.js'
 
@@ -50,7 +51,18 @@ function validateRow(input, index) {
     throw new BatchError('Dues months require an Imam Hadiya income payment, a member name, and a year from 2000 to 2200.', row)
   }
   const periods = [...dueMonths].sort((a, b) => a - b).map(month => `${year}-${String(month).padStart(2, '0')}-01`)
-  return { date, type, category, amount, paymentMethod, donor, memberId, description: description.trim(), isMonthlyDue, periods }
+  let advanceThrough
+  try {
+    advanceThrough = parseAdvanceThrough(input.advanceThrough, date)
+  } catch (error) {
+    throw new BatchError(error.message, row)
+  }
+  if (advanceThrough && (periods.length || !isMonthlyDue || (!memberId && !donor))) {
+    throw new BatchError('Use automatic dues allocation with a member to select an advance month.', row)
+  }
+  return { date, type, category, amount, paymentMethod, donor, memberId, description: description.trim(), isMonthlyDue, periods,
+    ...(advanceThrough && { advanceThrough }),
+  }
 }
 
 export async function saveTransactionBatch(pool, session, id, inputs) {
@@ -104,12 +116,19 @@ export async function saveTransactionBatch(pool, session, id, inputs) {
              (date, category_id, amount, description, payment_method, status, entered_by, receipt_number, donor_name, member_id)
            VALUES ($1::date, $2::uuid, $3::numeric, $4, $5::payment_method, 'confirmed'::transaction_status, $6::uuid, $7, $8, $9::uuid)
            ON CONFLICT (receipt_number) DO NOTHING RETURNING id`,
-          [row.date, category.id, row.amount, row.description, row.paymentMethod, actorId, receipt, memberId ? null : row.donor, memberId]
+          [row.date, category.id, row.amount, transactionDescription(row.description, row.category, row.type), row.paymentMethod, actorId, receipt, memberId ? null : row.donor, memberId]
         )
         inserted = result.rows[0]
       }
       if (!inserted) throw new Error('Could not allocate a unique receipt number')
-      if (row.isMonthlyDue && memberId) await syncMonthlyDueForTransaction(client, inserted.id, row.periods)
+      if (row.isMonthlyDue && memberId) {
+        try {
+          await syncMonthlyDueForTransaction(client, inserted.id, row.periods, row.advanceThrough)
+        } catch (error) {
+          if (error.message.startsWith('Invalid ')) throw new BatchError(error.message, index + 1)
+          throw error
+        }
+      }
     }
     await client.query('COMMIT')
     return { count: rows.length, replayed: false }

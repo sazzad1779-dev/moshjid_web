@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CalendarDays, CircleDollarSign, RefreshCw, Search, Users, Wallet } from 'lucide-react'
 import useAdminResource from '../../hooks/useAdminResource.js'
-import { formatTaka } from '../../utils/formatters.js'
+import { formatDuesAmount } from '../../utils/formatters.js'
+import MemberDues from './MemberDues.jsx'
 import AdminActionDialog from './AdminActionDialog.jsx'
 import { readJsonResponse } from '../../utils/requestErrors.js'
 import { EmptyState, PAGE_SIZE, PageTitle, Pagination, StatCard } from './AdminShared.jsx'
@@ -55,15 +56,6 @@ export default function AdminDonations() {
       : 'There were no new monthly records or payments to link.'
   }
 
-  const dueMonths = selectedMember
-    ? Object.values(selectedMember.months)
-        .filter(month => month.status !== 'paid' && month.status !== 'waived')
-        .map(month => MONTH_NAMES[month.month - 1])
-    : []
-  const memberMonths = selectedMember
-    ? Object.values(selectedMember.months).sort((a, b) => a.month - b.month)
-    : []
-
   return (
     <>
       <PageTitle title="Monthly dues" description="A complete member-by-member view of dues and payments." />
@@ -81,9 +73,9 @@ export default function AdminDonations() {
       {data && (
         <div className="admin-stat-grid">
           <StatCard label="Members" value={data.summary.memberCount} note={data.year} icon={Users} tone="blue" />
-          <StatCard label="Total due" value={formatTaka(data.summary.totalDue)} note={data.year} icon={CalendarDays} tone="purple" />
-          <StatCard label="Total paid" value={formatTaka(data.summary.totalPaid)} note={data.year} icon={CircleDollarSign} tone="green" />
-          <StatCard label="Outstanding" value={formatTaka(data.summary.balance)} note={data.year} icon={Wallet} tone="amber" />
+          <StatCard label="Total due" value={formatDuesAmount(data.summary.totalDue)} note={data.year} icon={CalendarDays} tone="purple" />
+          <StatCard label="Total paid" value={formatDuesAmount(data.summary.totalPaid)} note={data.year} icon={CircleDollarSign} tone="green" />
+          <StatCard label="Outstanding" value={formatDuesAmount(data.summary.balance)} note={data.year} icon={Wallet} tone="amber" />
         </div>
       )}
       <section className="admin-panel admin-list-panel">
@@ -115,45 +107,8 @@ export default function AdminDonations() {
                 <div><h2>Member dues</h2><p className="admin-mono">{selectedMember.memberName} · {year}</p></div>
                 <button type="button" className="admin-icon-button" aria-label="Close" onClick={() => setSelectedMember(null)}>×</button>
               </div>
-              <div className="admin-dues-member-meta">
-                <span>{selectedMember.phone || 'No phone number'}</span>
-                <span>{selectedMember.email || 'No email address'}</span>
-                <span>Monthly amount: {selectedMember.monthlyAmount === null ? '—' : formatTaka(selectedMember.monthlyAmount)}</span>
-                <span>Last payment: {selectedMember.lastPaymentDate || '—'}</span>
-              </div>
-              <div className="admin-dues-detail-stats">
-                <div><span>Total due</span><strong>{formatTaka(selectedMember.totalDue)}</strong></div>
-                <div><span>Total paid</span><strong className="is-paid">{formatTaka(selectedMember.totalPaid)}</strong></div>
-                <div><span>Balance</span><strong className="is-balance">{formatTaka(selectedMember.balance)}</strong></div>
-              </div>
-              <div className="admin-dues-detail-heading"><strong>Monthly breakdown</strong><span>{dueMonths.length ? `${dueMonths.length} month${dueMonths.length === 1 ? '' : 's'} outstanding` : 'No outstanding months'}</span></div>
-              {selectedMember.totalPaid > 0 && <p className="admin-help-text">Select a paid amount to see its transactions.</p>}
-              {memberMonths.length ? (
-                <div className="admin-table-scroll">
-                  <table className="admin-table admin-dues-detail-table">
-                    <thead><tr><th>Month</th><th>Status</th><th className="admin-align-right">Due</th><th className="admin-align-right">Paid</th><th className="admin-align-right">Balance</th></tr></thead>
-                    <tbody>{memberMonths.map(month => (
-                      <tr key={month.month}>
-                        <td>{monthNames[month.month - 1]}</td>
-                        <td><span className={`admin-status admin-status--${month.status}`}>{month.status}</span>{month.status === 'waived' && month.waivedReason && <small className="admin-mono admin-waived-reason">{month.waivedReason}</small>}</td>
-                        <td className="admin-align-right">{month.status === 'unpaid' ? '—' : formatTaka(month.amountDue)}</td>
-                        <td className="admin-align-right admin-paid-amount">
-                          {month.amountPaid > 0 ? (
-                            <Link
-                              className="text-link"
-                              aria-label={`View payments for ${selectedMember.memberName}, ${monthNames[month.month - 1]} ${year}`}
-                              to={`/admin/transactions?member=${encodeURIComponent(selectedMember.memberId)}&dueMonth=${year}-${String(month.month).padStart(2, '0')}`}
-                            >
-                              {formatTaka(month.amountPaid)}
-                            </Link>
-                          ) : '—'}
-                        </td>
-                        <td className="admin-align-right">{month.status === 'waived' || month.status === 'paid' ? formatTaka(0) : month.status === 'unpaid' ? '—' : formatTaka(Math.max(0, month.amountDue - month.amountPaid))}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
-                </div>
-              ) : <EmptyState icon={CalendarDays} title="No dues started this year" description="Confirmed Imam Hadya payments will appear here once recorded." />}
+              <p><Link className="text-link" to={`/admin/members/${selectedMember.memberId}?year=${year}`}>View member history</Link></p>
+              <MemberDues member={selectedMember} year={year} monthNames={monthNames} />
             </section>
           </div>
         )}
@@ -187,18 +142,16 @@ export default function AdminDonations() {
                       return (
                         <td key={name} className="admin-dues-month-cell">
                           {monthData ? (
-                            <div className="admin-dues-month-content" title={`${name}: ${monthData.status}${monthData.status === 'unpaid' ? '' : `, due ${formatTaka(monthData.amountDue)}, paid ${formatTaka(monthData.amountPaid)}`}${monthData.dueDate ? `, due date ${monthData.dueDate}` : ''}`}>
+                            <div className="admin-dues-month-content" title={`${name}: ${monthData.status}, due ${formatDuesAmount(monthData.amountDue)}, paid ${formatDuesAmount(monthData.amountPaid)}${monthData.dueDate ? `, due date ${monthData.dueDate}` : ''}`}>
                               <span className={`admin-status admin-status--${monthData.status}`}>{monthData.status}</span>
-                              {monthData.status !== 'unpaid' && (
-                                <small>{monthData.status === 'waived' ? 'Waived' : monthData.status === 'paid' ? formatTaka(monthData.amountPaid) : `${formatTaka(balance)} left`}</small>
-                              )}
+                              <small>{monthData.status === 'waived' ? 'Waived' : monthData.status === 'paid' ? formatDuesAmount(monthData.amountPaid) : `${formatDuesAmount(balance)} left`}</small>
                             </div>
                           ) : <span className="admin-dues-no-record" title={`No ${name} due record`}>—</span>}
                         </td>
                       )
                     })}
-                    <td className="admin-align-right admin-dues-balance">{formatTaka(member.balance)}</td>
-                    <td className="admin-align-right admin-paid-amount">{formatTaka(member.totalPaid)}</td>
+                    <td className="admin-align-right admin-dues-balance">{formatDuesAmount(member.balance)}</td>
+                    <td className="admin-align-right admin-paid-amount">{formatDuesAmount(member.totalPaid)}</td>
                   </tr>
                 ))}
               </tbody>

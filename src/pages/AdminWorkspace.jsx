@@ -4,6 +4,7 @@ import {
   ArrowLeftRight, CalendarDays, LayoutDashboard, LogOut, Settings, Users,
 } from 'lucide-react'
 import AdminOverview from './admin/AdminOverview.jsx'
+import AdminMemberHistory from './admin/AdminMemberHistory.jsx'
 import AdminMembers from './admin/AdminMembers.jsx'
 import AdminTransactions from './admin/AdminTransactions.jsx'
 import AdminDonations from './admin/AdminDonations.jsx'
@@ -46,6 +47,7 @@ export default function AdminWorkspace({ onLogout, transactionForm }) {
           <Routes>
             <Route path="overview" element={<AdminOverview onNavigate={id => navigate(`/admin/${id}`)} />} />
             <Route path="members" element={<AdminMembers />} />
+            <Route path="members/:memberId" element={<AdminMemberHistory />} />
             <Route path="transactions" element={<AdminTransactions transactionForm={transactionForm} />} />
             <Route path="donations" element={<AdminDonations />} />
             <Route path="settings" element={<AdminSettings settings={settings} setSettings={setSettings} />} />

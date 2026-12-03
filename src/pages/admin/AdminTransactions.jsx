@@ -1,9 +1,10 @@
 import React, { cloneElement, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Plus, Search, X } from 'lucide-react'
-import { formatDate, formatMonthLabel, formatTaka } from '../../utils/formatters.js'
+import { formatDate, formatDuesAllocation, formatMonthLabel, formatTaka } from '../../utils/formatters.js'
 import useAdminResource from '../../hooks/useAdminResource.js'
 import useMetadata from '../../hooks/useMetadata.js'
+import DuesPaymentPreview from '../../components/DuesPaymentPreview.jsx'
 import AdminActionDialog from './AdminActionDialog.jsx'
 import AdminTransactionBatch from './AdminTransactionBatch.jsx'
 import { getRequestErrorMessage, readJsonResponse } from '../../utils/requestErrors.js'
@@ -26,9 +27,11 @@ const EMPTY_TRANSACTION = {
   dueYear: '',
 }
 
-export default function AdminTransactions({ transactionForm }) {
+export default function AdminTransactions({ transactionForm, memberId, onChanged }) {
   const [searchParams] = useSearchParams()
-  const member = searchParams.get('member') || ''
+  const member = memberId || searchParams.get('member') || ''
+  const year = searchParams.get('year')
+  const transactionsUrl = memberId ? `/admin/members/${memberId}${year ? `?year=${encodeURIComponent(year)}` : ''}` : '/admin/transactions'
   const dueMonth = searchParams.get('dueMonth') || ''
   const [queryInput, setQueryInput] = useState('')
   const [query, setQuery] = useState('')
@@ -39,6 +42,7 @@ export default function AdminTransactions({ transactionForm }) {
   const [adding, setAdding] = useState(false)
   const [addingBatch, setAddingBatch] = useState(false)
   const [editing, setEditing] = useState(null)
+  const [reapplyDues, setReapplyDues] = useState(false)
   const [editForm, setEditForm] = useState(EMPTY_TRANSACTION)
   const [mutationStatus, setMutationStatus] = useState('idle')
   const [mutationError, setMutationError] = useState('')
@@ -107,6 +111,7 @@ export default function AdminTransactions({ transactionForm }) {
   }
 
   const startEditing = transaction => {
+    setReapplyDues(false)
     setEditing(transaction)
     setEditForm({
       date: transaction.date || '',
@@ -118,6 +123,7 @@ export default function AdminTransactions({ transactionForm }) {
       donorName: transaction.memberName || transaction.donorName || '',
       memberId: transaction.memberId,
       dueMonths: transaction.dueMonths || [],
+      advanceThrough: '',
       dueYear: transaction.dueYear || Number((transaction.date || '').slice(0, 4)),
     })
     setMutationError('')
@@ -130,11 +136,10 @@ export default function AdminTransactions({ transactionForm }) {
 
   const saveEdit = async event => {
     event.preventDefault()
-    const { memberId, dueMonths, ...fields } = editForm
+    const { memberId, dueMonths, advanceThrough, ...fields } = editForm
     const amount = Number(editForm.amount)
-    const resolveTypedMember = isMonthlyDueCategory && !memberId && fields.donorName.trim() !== ''
-    if (isMonthlyDueCategory && !memberId && !resolveTypedMember && (editing.memberId || dueMonths.length)) {
-      setMutationError('Enter a member name to assign this payment to monthly dues.')
+    if (isMonthlyDueCategory && !memberId && (editing.memberId || dueMonths.length || advanceThrough)) {
+      setMutationError('Choose a member from the search results to assign this payment to monthly dues.')
       return
     }
     setMutationStatus('saving')
@@ -147,10 +152,9 @@ export default function AdminTransactions({ transactionForm }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...fields,
-          ...((dueMonths.length || editing.dueMonths?.length || amount !== editing.amount
-            || fields.date !== editing.date || fields.type !== editing.type || fields.category !== editing.category
-            || memberId !== editing.memberId || resolveTypedMember) && { dueMonths }),
-          ...((memberId !== editing.memberId || resolveTypedMember) && { memberId }),
+          ...(allocationChanged && { dueMonths }),
+          ...(isMonthlyDueCategory && allocationChanged && !dueMonths.length && { advanceThrough }),
+          ...(memberId !== editing.memberId && { memberId }),
           donorName: memberId ? '' : fields.donorName,
           id: editing.id,
           amount,
@@ -161,6 +165,7 @@ export default function AdminTransactions({ transactionForm }) {
       setEditing(null)
       setMutationStatus('idle')
       refetch()
+      onChanged?.()
     } catch (saveError) {
       setMutationError(getRequestErrorMessage(saveError))
       setMutationStatus('idle')
@@ -177,17 +182,25 @@ export default function AdminTransactions({ transactionForm }) {
     })
     await readJsonResponse(response, 'We couldn’t remove this transaction. Try again. If the problem continues, contact the site administrator.')
     refetch()
+    onChanged?.()
     return 'This transaction was removed from the transaction list and financial reports.'
   }
 
   const updateForm = (key, value) => setEditForm(current => ({ ...current, [key]: value }))
   const isMonthlyDueCategory = editForm.type === 'income' && /^imam hadi?ya$/i.test(editForm.category.trim())
 
+  const allocationChanged = editing && (reapplyDues || Boolean(editForm.advanceThrough)
+    || editForm.dueMonths.join() !== (editing.dueMonths || []).join()
+    || (editForm.dueMonths.length > 0 && Number(editForm.dueYear) !== editing.dueYear)
+    || Number(editForm.amount) !== editing.amount
+    || editForm.type !== editing.type || editForm.category !== editing.category
+    || editForm.memberId !== editing.memberId)
+
   return (
     <>
       <PageTitle
         title="Transactions"
-        description="Find, add, and manage income and expense records."
+        description={memberId ? undefined : 'Find, add, and manage income and expense records.'}
         action={transactionForm && (
           <div className="admin-batch-tools">
             <button type="button" className="admin-button admin-button--quiet" onClick={() => setAddingBatch(true)}><Plus size={16} /> Add multiple</button>
@@ -212,13 +225,13 @@ export default function AdminTransactions({ transactionForm }) {
       {dueMonth && (
         <div className="admin-data-status">
           <span>Showing payments applied to {formatMonthLabel(dueMonth)}. The transaction date is when the payment was recorded.</span>
-          <Link className="text-link" to="/admin/transactions" onClick={() => {
+          <Link className="text-link" to={transactionsUrl} onClick={() => {
             setPage(1)
             setQuery('')
             setQueryInput('')
             setType('all')
             setCategory('all')
-          }}>View all transactions</Link>
+          }}>{memberId ? 'View all member transactions' : 'View all transactions'}</Link>
         </div>
       )}
       {mutationError && !editing && <div className="admin-data-status admin-data-status--error" role="alert">{mutationError}</div>}
@@ -290,7 +303,7 @@ export default function AdminTransactions({ transactionForm }) {
             <form onSubmit={saveEdit}>
               <div className="admin-form admin-form--transaction">
                 <label>Date<input type="date" required value={editForm.date} onChange={event => {
-                  setEditForm(current => ({ ...current, date: event.target.value, dueYear: Number(event.target.value.slice(0, 4)) }))
+                  setEditForm(current => ({ ...current, date: event.target.value, advanceThrough: '', dueYear: current.dueMonths.length ? current.dueYear : Number(event.target.value.slice(0, 4)) }))
                 }} /></label>
                 <label>Type<select required disabled={metadataStatus !== 'ready'} value={editForm.type} onChange={event => {
                   setEditForm(current => ({ ...current, type: event.target.value, category: '', dueMonths: [] }))
@@ -340,6 +353,9 @@ export default function AdminTransactions({ transactionForm }) {
                         ? 'Choose a member to assign this payment to the selected months.'
                         : 'Without a month selection, the payment covers the oldest unpaid dues first.'}</small>
                     </label>
+                    {!editForm.dueMonths.length && (
+                      <label><span>Reapply to oldest outstanding dues</span><input type="checkbox" checked={reapplyDues} onChange={event => setReapplyDues(event.target.checked)} /></label>
+                    )}
                     {editForm.dueMonths.length > 0 && (
                       <label>Year for selected months<input type="number" min="2000" max="2200" required value={editForm.dueYear} onChange={event => updateForm('dueYear', event.target.value)} /></label>
                     )}
@@ -384,11 +400,14 @@ export default function AdminTransactions({ transactionForm }) {
                 )}
                 {editMemberSearchStatus === 'loading' && <small className="transaction-member-search-status" role="status">Searching members…</small>}
                 {isMonthlyDueCategory && !editForm.memberId && editForm.donorName.trim() && (
-                  <small className="transaction-member-search-status">Saving will use an active member with this name or create one if no match exists.</small>
+                  <small className="transaction-member-search-status">Choose a member from the search results to link this payment.</small>
                 )}
                 {editMemberSearchStatus === 'error' && <small className="transaction-member-search-status transaction-member-search-status--error" role="alert">{editMemberSearchError}</small>}
-                <label className="admin-form--transaction-note">Description<textarea rows={3} maxLength={5000} value={editForm.note} onChange={event => updateForm('note', event.target.value)} /></label>
+                <label className="admin-form--transaction-note">Description<textarea rows={3} maxLength={5000} placeholder={editing.description || editForm.category} value={editForm.note} onChange={event => updateForm('note', event.target.value)} /></label>
               </div>
+              {isMonthlyDueCategory && (allocationChanged
+                ? <DuesPaymentPreview row={editForm} transactionId={editing.id} onAdvanceThrough={value => updateForm('advanceThrough', value)} />
+                : editing.allocations?.length > 0 && <p>Currently applied to {editing.allocations.map(formatDuesAllocation).join(', ')}.</p>)}
               {metadataStatus === 'loading' && <div className="admin-data-status" role="status">Loading form choices…</div>}
               {metadataStatus === 'error' && <div className="admin-data-status admin-data-status--error" role="alert">We couldn’t load the choices for this form. {metadataError}</div>}
               {mutationError && <div className="admin-data-status admin-data-status--error" role="alert">{mutationError}</div>}

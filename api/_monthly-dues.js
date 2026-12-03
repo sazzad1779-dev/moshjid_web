@@ -15,7 +15,7 @@ async function findOrCreateMonthlyDue(client, memberId, date, monthlyAmount) {
        (date_trunc('month', $2::date) + INTERVAL '1 month - 1 day')::date
      )
      ON CONFLICT (member_id, period)
-     DO UPDATE SET amount_due = COALESCE($3::numeric, monthly_dues.amount_due), updated_at = NOW()
+     DO UPDATE SET updated_at = NOW()
      RETURNING id::text AS id`,
     [memberId, date, monthlyAmount]
   )
@@ -26,31 +26,11 @@ export async function recalculateMonthlyDues(client, dueIds) {
   const ids = [...new Set(dueIds.filter(Boolean))]
   if (!ids.length) return
 
-  // Remove any dues that have no active confirmed transactions linked
-  await client.query(
-    `DELETE FROM monthly_dues md
-      WHERE md.id = ANY($1::uuid[])
-        AND md.status::text <> 'waived'
-        AND NOT EXISTS (
-          SELECT 1 FROM transactions t
-           WHERE t.monthly_due_id = md.id
-             AND COALESCE(t.is_deleted, false) = false
-        )
-        AND NOT EXISTS (
-          SELECT 1
-            FROM monthly_due_payments mdp
-            JOIN transactions t ON t.id::text = mdp.transaction_id
-           WHERE mdp.monthly_due_id = md.id
-             AND COALESCE(t.is_deleted, false) = false
-        )`,
-    [ids]
-  )
-
   await client.query(
     `WITH payments AS (
        SELECT md.id,
               CASE
-                WHEN COALESCE(p.monthly_amount, 0) > 0 THEN p.monthly_amount
+                WHEN md.amount_due = 0 AND COALESCE(p.monthly_amount, 0) > 0 THEN p.monthly_amount
                 ELSE md.amount_due
               END::numeric AS amount_due,
               (
@@ -126,105 +106,109 @@ const paymentHistory = `WITH member_payments AS (
        SELECT period, SUM(amount) AS amount FROM payments GROUP BY period
      )`
 
-// shortcut: extend up to 100 years past existing dues, use explicit months for larger advances.
-const automaticAllocation = `${paymentHistory}, bounds AS (
-       SELECT LEAST(date_trunc('month', $3::date)::date, (SELECT MIN(period) FROM paid),
-                    MIN(period)) AS first_month,
-              GREATEST(date_trunc('month', $3::date)::date, (SELECT MAX(period) FROM paid),
-                       MAX(period)) AS last_month
-         FROM monthly_dues WHERE member_id = $1::uuid
-     ), balances AS (
-       SELECT month.value::date AS period,
-              GREATEST(COALESCE($5::numeric, md.amount_due, 0) - COALESCE(paid.amount, 0), 0) AS balance
-         FROM bounds
-         CROSS JOIN LATERAL generate_series(first_month::timestamp,
-           last_month + LEAST(COALESCE(CEIL($4::numeric / $5::numeric), 1), 1200)::int * interval '1 month',
-           interval '1 month') AS month(value)
-         LEFT JOIN monthly_dues md ON md.member_id = $1::uuid AND md.period = month.value::date
-         LEFT JOIN paid ON paid.period = month.value::date
-        WHERE md.status::text IS DISTINCT FROM 'waived'
-     ), assigned AS (
-       SELECT period,
-              LEAST(balance, GREATEST($4::numeric - COALESCE(
-                SUM(balance) OVER (ORDER BY period ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0), 0)) AS amount
-         FROM balances
-     ), allocations AS (
-       SELECT period, SUM(amount) AS amount
-         FROM (
-           SELECT period, amount FROM assigned WHERE amount > 0
-           UNION ALL
-           SELECT (SELECT MIN(period) FROM balances WHERE period >= date_trunc('month', $3::date)),
-                  $4::numeric - COALESCE(SUM(amount), 0)
-             FROM assigned
-           HAVING $5::numeric IS NULL
-         ) portions
-        WHERE amount > 0
-        GROUP BY period
-     )`
-
-const explicitAmount = (amount, rate) => `CASE WHEN ${rate} IS NULL
-    THEN ROUND(${amount} * periods.ordinal / periods.period_count, 2)
-      - ROUND(${amount} * (periods.ordinal - 1) / periods.period_count, 2)
-    ELSE GREATEST(${amount} - ${rate} * (periods.ordinal - 1), 0)
-      - CASE WHEN periods.ordinal = periods.period_count THEN 0
-          ELSE GREATEST(${amount} - ${rate} * periods.ordinal, 0)
-        END
-  END`
-
-export async function previewMonthlyDues(client, payment, previous) {
-  const { memberId, date, amount, monthlyAmount, periods } = payment
-  const rate = Number(monthlyAmount) > 0 ? monthlyAmount : null
-  const allocation = periods.length ? `${paymentHistory}, periods AS (
-    SELECT period, ordinal, count(*) OVER () AS period_count
-      FROM unnest($7::date[]) WITH ORDINALITY AS selected(period, ordinal)
-  ), allocations AS (
-    SELECT period, ${explicitAmount('$4::numeric', '$5::numeric')} AS amount
-      FROM periods WHERE $3::date IS NOT NULL
-  )` : automaticAllocation
-  const values = [memberId, null, date, amount, rate, JSON.stringify(previous)]
-  if (periods.length) values.push(periods)
-  const { rows } = await client.query(
-    `${allocation}
-     SELECT a.period::text, a.amount::text,
-            CASE WHEN md.status::text = 'waived' THEN 'waived'
-                 WHEN COALESCE($5::numeric, md.amount_due, 0) <= 0 THEN 'applied'
-                 WHEN COALESCE(paid.amount, 0) + a.amount >= COALESCE($5::numeric, md.amount_due)
-                   THEN 'paid'
-                 ELSE 'partial'
-             END AS status
-       FROM allocations a
-       LEFT JOIN paid ON paid.period = a.period
-       LEFT JOIN monthly_dues md ON md.member_id = $1::uuid AND md.period = a.period
-      ${periods.length ? '' : 'WHERE (SELECT SUM(amount) FROM allocations) = $4::numeric'}
-      ORDER BY a.period`,
-    values
-  )
-  return rows
+export function parseAdvanceThrough(value, date) {
+  if (value === undefined || value === '') return null
+  if (typeof value !== 'string' || !/^(?:20\d{2}|21\d{2}|2200)-(0[1-9]|1[0-2])$/.test(value)
+      || value <= date.slice(0, 7)) {
+    throw new Error('Invalid advance month. Choose a month after the payment date.')
+  }
+  return value + '-01'
 }
 
-async function allocateOldestDues(client, transactionId, transaction, recurringAmount) {
+export async function previewMonthlyDues(client, payment, previous = []) {
+  const { memberId, date, amount, monthlyAmount, periods, transactionId = null, advanceThrough = null } = payment
+  const rate = Number(monthlyAmount) > 0 ? monthlyAmount : null
   const { rows } = await client.query(
-    `${automaticAllocation}, dues AS (
+    `${paymentHistory}, bounds AS (
+       SELECT LEAST(date_trunc('month', $3::date)::date, (SELECT MIN(period) FROM paid),
+                    MIN(period)) AS first_month
+         FROM monthly_dues WHERE member_id = $1::uuid
+     ), candidate_periods AS (
+       SELECT value::date AS period
+         FROM bounds
+         CROSS JOIN LATERAL generate_series(first_month::timestamp,
+           COALESCE($8::date, date_trunc('month', $3::date)), interval '1 month') AS series(value)
+       UNION
+       SELECT unnest($7::date[])
+     ), balances AS (
+       SELECT c.period, c.period = ANY($7::date[]) AS selected,
+              COALESCE(md.status::text = 'waived', false) AS waived,
+              COALESCE(NULLIF(md.amount_due, 0), $5::numeric, 0) AS due,
+              COALESCE(paid.amount, 0) AS paid
+         FROM candidate_periods c
+         LEFT JOIN monthly_dues md ON md.member_id = $1::uuid AND md.period = c.period
+         LEFT JOIN paid ON paid.period = c.period
+     ), eligible AS (
+       SELECT period, GREATEST(due - paid, 0) AS balance,
+              row_number() OVER (ORDER BY period) AS ordinal, count(*) OVER () AS period_count
+         FROM balances
+        WHERE NOT waived AND (cardinality($7::date[]) = 0 OR selected)
+     ), allocations AS (
+       SELECT period,
+              CASE WHEN cardinality($7::date[]) > 0 AND $5::numeric IS NULL AND NOT EXISTS (
+                     SELECT 1 FROM balances WHERE selected AND due > 0
+                   )
+                   THEN ROUND($4::numeric * ordinal / period_count, 2)
+                      - ROUND($4::numeric * (ordinal - 1) / period_count, 2)
+                   ELSE LEAST(balance, GREATEST($4::numeric - COALESCE(
+                     SUM(balance) OVER (ORDER BY period ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0), 0))
+               END AS amount
+         FROM eligible
+     )
+     SELECT b.period::text, b.waived, b.selected, b.due::text,
+            CASE WHEN b.waived THEN 0 ELSE GREATEST(b.due - b.paid, 0) END::text AS balance,
+            COALESCE(a.amount, 0)::text AS amount,
+            CASE WHEN b.due = 0 THEN 'applied'
+                 WHEN b.paid + COALESCE(a.amount, 0) >= b.due THEN 'paid'
+                 ELSE 'partial' END AS status,
+            ($4::numeric - SUM(COALESCE(a.amount, 0)) OVER ())::text AS remaining
+       FROM balances b LEFT JOIN allocations a USING (period)
+      ORDER BY b.period`,
+    [memberId, transactionId, date, amount, rate, JSON.stringify(previous), periods, advanceThrough]
+  )
+  return {
+    months: rows.filter(row => Number(row.amount) > 0).map(({ period, amount, status, due }) => ({ period, amount, status, due })),
+    outstanding: rows.filter(row => Number(row.balance) > 0).map(({ period, balance }) => ({ period, balance })),
+    remaining: rows[0]?.remaining ?? amount,
+    waivedSelection: rows.some(row => row.selected && row.waived),
+  }
+}
+
+async function saveAllocations(client, transaction, periods, advanceThrough) {
+  const plan = await previewMonthlyDues(client, {
+    memberId: transaction.member_id, date: transaction.date, amount: transaction.amount,
+    monthlyAmount: transaction.monthly_amount, transactionId: transaction.id, periods, advanceThrough,
+  })
+  if (plan.waivedSelection) throw new Error('Invalid month selection. Remove waived months.')
+  if (Number(plan.remaining) > 0) {
+    const balance = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(plan.remaining))
+    const instruction = periods.length ? 'Select more months or adjust the payment amount.'
+      : 'Choose the dues months or select an advance month. Set the member’s monthly amount if it is missing.'
+    throw new Error(`Invalid dues allocation. ৳${balance} is still unallocated. ${instruction}`)
+  }
+  await client.query('DELETE FROM monthly_due_payments WHERE transaction_id = $1', [transaction.id])
+  const { rows } = await client.query(
+    `WITH allocations AS (
+       SELECT period, amount, due FROM jsonb_to_recordset($2::jsonb) AS a(period date, amount numeric, due numeric)
+     ), dues AS (
        INSERT INTO monthly_dues (member_id, period, amount_due, amount_paid, status, due_date)
-       SELECT $1::uuid, period, COALESCE($5::numeric, 0), 0, 'unpaid'::due_status,
+       SELECT $3::uuid, period, due, 0, 'unpaid'::due_status,
               (period + interval '1 month - 1 day')::date
          FROM allocations
-        WHERE (SELECT SUM(amount) FROM allocations) = $4::numeric
-       ON CONFLICT (member_id, period)
-       DO UPDATE SET amount_due = COALESCE($5::numeric, monthly_dues.amount_due), updated_at = NOW()
+       ON CONFLICT (member_id, period) DO UPDATE SET updated_at = NOW()
        RETURNING id, period
      )
      INSERT INTO monthly_due_payments (transaction_id, monthly_due_id, amount_paid, is_automatic)
-     SELECT $2, dues.id, allocations.amount, true
+     SELECT $1, dues.id, allocations.amount, $4
        FROM dues JOIN allocations USING (period)
      RETURNING monthly_due_id::text AS id`,
-    [transaction.member_id, String(transactionId), transaction.date, transaction.amount, recurringAmount, '[]']
+    [transaction.id, JSON.stringify(plan.months), transaction.member_id, periods.length === 0]
   )
-  if (!rows.length) throw new Error('Invalid automatic allocation. Select the months to apply this payment to.')
+  await client.query('UPDATE transactions SET monthly_due_id = NULL WHERE id::text = $1', [transaction.id])
   return rows.map(row => row.id)
 }
 
-export async function syncMonthlyDueForTransaction(client, transactionId, requestedPeriods) {
+export async function syncMonthlyDueForTransaction(client, transactionId, requestedPeriods, advanceThrough = null) {
   const result = await client.query(
     `SELECT t.id::text AS id, t.member_id::text AS member_id,
             t.monthly_due_id::text AS monthly_due_id, t.date::text AS date,
@@ -244,13 +228,14 @@ export async function syncMonthlyDueForTransaction(client, transactionId, reques
 
   const oldDueId = transaction.monthly_due_id
   const existingPayments = await client.query(
-    `SELECT mdp.monthly_due_id::text AS due_id, md.period::text AS period, mdp.is_automatic
-       FROM monthly_due_payments mdp
-       JOIN monthly_dues md ON md.id = mdp.monthly_due_id
-      WHERE mdp.transaction_id = $1`,
-    [String(transactionId)]
+    `SELECT md.id::text AS due_id, md.member_id::text AS member_id
+       FROM monthly_dues md
+      WHERE md.id = $2::uuid OR md.id IN (
+        SELECT monthly_due_id FROM monthly_due_payments WHERE transaction_id = $1
+      )`,
+    [transaction.id, oldDueId]
   )
-  const oldDueIds = [oldDueId, ...existingPayments.rows.map(row => row.due_id)]
+  const oldDueIds = existingPayments.rows.map(row => row.due_id)
   const canTrackPayment = Boolean(
     transaction.member_id
       && transaction.status === 'confirmed'
@@ -259,88 +244,30 @@ export async function syncMonthlyDueForTransaction(client, transactionId, reques
   )
 
   const hasRequestedPeriods = Array.isArray(requestedPeriods)
-  const hasExplicitPeriods = hasRequestedPeriods && requestedPeriods.length > 0
-  const allocatePayment = hasExplicitPeriods || (!hasRequestedPeriods && existingPayments.rows.length > 0)
-  const recurringAmount = Number(transaction.monthly_amount) > 0 ? transaction.monthly_amount : null
-  const periods = hasExplicitPeriods
-    ? [...new Set(requestedPeriods)].sort()
-    : hasRequestedPeriods
-      ? [transaction.date]
-      : existingPayments.rows.length
-        ? [...new Set(existingPayments.rows.map(row => row.period))].sort()
-        : [transaction.date]
 
-  if (hasExplicitPeriods && !canTrackPayment) {
-    throw new Error('Invalid month selection: select a member for a confirmed Imam Hadya income payment')
+  if ((requestedPeriods?.length || advanceThrough) && !canTrackPayment) {
+    throw new Error('Invalid month selection. Select a member for a confirmed Imam Hadiya payment.')
   }
 
-  if (transaction.member_id && (canTrackPayment || oldDueIds.some(Boolean))) {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [transaction.member_id])
+  const affectedMembers = new Set(existingPayments.rows.map(row => row.member_id))
+  if (canTrackPayment) affectedMembers.add(transaction.member_id)
+  for (const memberId of [...affectedMembers].sort()) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [memberId])
   }
 
-  if (canTrackPayment && !hasRequestedPeriods && existingPayments.rows.some(row => row.is_automatic)) {
-    await recalculateMonthlyDues(client, oldDueIds)
-    return oldDueIds.find(Boolean) || null
-  }
-
-  if (canTrackPayment && hasRequestedPeriods && !hasExplicitPeriods) {
-    await client.query('DELETE FROM monthly_due_payments WHERE transaction_id = $1', [String(transactionId)])
-    const dueIds = await allocateOldestDues(client, transactionId, transaction, recurringAmount)
-    await client.query('UPDATE transactions SET monthly_due_id = NULL WHERE id::text = $1', [String(transactionId)])
-    await recalculateMonthlyDues(client, [...oldDueIds, ...dueIds])
-    return dueIds[0]
-  }
-
-  const newDueIds = []
-  if (canTrackPayment) {
-    for (const period of periods) {
-      newDueIds.push(await findOrCreateMonthlyDue(
-        client,
-        transaction.member_id,
-        period,
-        recurringAmount
-      ))
-    }
-
-    await client.query('DELETE FROM monthly_due_payments WHERE transaction_id = $1', [String(transactionId)])
-
-    if (allocatePayment) {
-      const allocationResult = await client.query(
-        `WITH periods AS (
-           SELECT due_id, ordinal, count(*) OVER () AS period_count
-             FROM unnest($3::uuid[]) WITH ORDINALITY AS selected(due_id, ordinal)
-         )
-         INSERT INTO monthly_due_payments (transaction_id, monthly_due_id, amount_paid)
-         SELECT $1,
-                periods.due_id,
-                ${explicitAmount('$2::numeric', '$4::numeric')}
-           FROM periods
-         ON CONFLICT (transaction_id, monthly_due_id)
-         DO UPDATE SET amount_paid = EXCLUDED.amount_paid`,
-        [String(transactionId), transaction.amount, newDueIds, recurringAmount]
-      )
-      if (allocationResult.rowCount !== periods.length) {
-        throw new Error('Failed to allocate transaction amount across selected months')
-      }
-      await client.query(
-        'UPDATE transactions SET monthly_due_id = NULL WHERE id::text = $1',
-        [String(transactionId)]
-      )
-    } else {
-      await client.query(
-        'UPDATE transactions SET monthly_due_id = $1::uuid WHERE id::text = $2',
-        [newDueIds[0], String(transactionId)]
-      )
-    }
-
-  } else {
-    await client.query('DELETE FROM monthly_due_payments WHERE transaction_id = $1', [String(transactionId)])
-    await client.query(
-      'UPDATE transactions SET monthly_due_id = NULL WHERE id::text = $1',
-      [String(transactionId)]
-    )
+  let newDueIds = []
+  if (canTrackPayment && hasRequestedPeriods) {
+    newDueIds = await saveAllocations(client, transaction, [...new Set(requestedPeriods)].sort(), advanceThrough)
+  } else if (canTrackPayment && !oldDueIds.length) {
+    const monthlyAmount = Number(transaction.monthly_amount) > 0 ? transaction.monthly_amount : null
+    const dueId = await findOrCreateMonthlyDue(client, transaction.member_id, transaction.date, monthlyAmount)
+    await client.query('UPDATE transactions SET monthly_due_id = $1::uuid WHERE id::text = $2', [dueId, transaction.id])
+    newDueIds = [dueId]
+  } else if (!canTrackPayment) {
+    await client.query('DELETE FROM monthly_due_payments WHERE transaction_id = $1', [transaction.id])
+    await client.query('UPDATE transactions SET monthly_due_id = NULL WHERE id::text = $1', [transaction.id])
   }
 
   await recalculateMonthlyDues(client, [...oldDueIds, ...newDueIds])
-  return newDueIds[0] || null
+  return newDueIds[0] || oldDueIds.find(Boolean) || null
 }

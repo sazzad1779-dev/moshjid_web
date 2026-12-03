@@ -452,7 +452,8 @@
 }
 
 .admin-toolbar > select,
-.admin-select-label select {
+.admin-select-label select,
+.admin-select-label input {
   min-height: 37px;
   padding: 0 28px 0 10px;
   color: var(--c-ink-2);
@@ -460,6 +461,11 @@
   border: 1px solid var(--c-border-strong);
   border-radius: 8px;
   background: var(--c-surface);
+}
+
+.admin-select-label input {
+  width: 7ch;
+  padding-right: 6px;
 }
 
 .admin-result-count {

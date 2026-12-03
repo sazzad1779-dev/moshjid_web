@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react'
 import { formatDate, formatTaka } from '../../utils/formatters.js'
 import useAdminResource from '../../hooks/useAdminResource.js'
@@ -160,7 +161,7 @@ export default function AdminMembers() {
                     <td>{member.phone || '—'}</td><td>{member.email || '—'}</td><td>{member.area || '—'}</td><td>{member.address || '—'}</td>
                     <td>{member.monthlyAmount === null ? '—' : formatTaka(member.monthlyAmount)}</td>
                     <td>{formatDate(member.joinedAt)}</td><td><StatusBadge status={member.status} /></td>
-                    <td><div className="admin-row-actions"><button type="button" className="admin-icon-button" aria-label={`Edit ${member.fullName}`} onClick={() => startEditing(member)} ><Pencil size={15} /></button><button type="button" className="admin-icon-button admin-icon-button--danger" aria-label={`Remove ${member.fullName}`} title="Remove member" onClick={() => setRemoving(member)}><Trash2 size={15} /></button></div></td>
+                    <td><div className="admin-row-actions"><Link className="text-link" aria-label={`View history for ${member.fullName}`} to={`/admin/members/${member.id}`}>View history</Link><button type="button" className="admin-icon-button" aria-label={`Edit ${member.fullName}`} onClick={() => startEditing(member)} ><Pencil size={15} /></button><button type="button" className="admin-icon-button admin-icon-button--danger" aria-label={`Remove ${member.fullName}`} title="Remove member" onClick={() => setRemoving(member)}><Trash2 size={15} /></button></div></td>
                   </tr>
                 ))}</tbody>
               </table>

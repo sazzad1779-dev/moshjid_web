@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
 import useAdminResource from '../hooks/useAdminResource.js'
 import { useAuth } from '../hooks/useAuth.js'
-import { formatDate, formatTaka } from '../utils/formatters.js'
+import { formatDate, formatDuesAllocation, formatTaka } from '../utils/formatters.js'
 import StatusDot from './StatusDot.jsx'
 
 function TransactionDetails({ id }) {
@@ -21,11 +21,12 @@ function TransactionDetails({ id }) {
     ['Payment method', transaction.paymentMethod === 'bkash' ? 'bKash' : transaction.paymentMethod],
     ['Status', transaction.status],
     ['Receipt', transaction.receiptNumber],
+    ['Applied to dues', transaction.allocations?.map(formatDuesAllocation).join(', ')],
   ]
 
   return (
     <div className="transaction-record__details">
-      {transaction.note && <p><strong>Description</strong><br />{transaction.note}</p>}
+      {transaction.description && <p><strong>Description</strong><br />{transaction.description}</p>}
       <dl>
         {fields.filter(([, value]) => value).map(([label, value]) => (
           <div key={label}><dt>{label}</dt><dd>{value}</dd></div>

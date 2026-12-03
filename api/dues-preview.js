@@ -1,11 +1,11 @@
 import { getPool } from './_db.js'
-import { previewMonthlyDues } from './_monthly-dues.js'
+import { parseAdvanceThrough, previewMonthlyDues } from './_monthly-dues.js'
 import { applyCors, verifySession } from './_security.js'
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 
-function parsePayment(row) {
-  const { memberId, name, date, amount, months, year } = row || {}
+function parsePayment(row, role) {
+  const { memberId, name, date, amount, months, year, transactionId } = row || {}
   if (typeof memberId !== 'string' || (memberId && !UUID.test(memberId))
       || typeof name !== 'string' || name.length > 500 || (!memberId && !name.trim())
       || typeof date !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(date)
@@ -14,8 +14,17 @@ function parsePayment(row) {
       || !Array.isArray(months) || months.length > 12 || new Set(months).size !== months.length
       || months.some(month => !Number.isInteger(month) || month < 1 || month > 12)
       || (months.length && (!Number.isInteger(year) || year < 2000 || year > 2200))) return null
+  if (transactionId !== undefined && (role === 'collector' || typeof transactionId !== 'string'
+      || !transactionId.trim() || transactionId.length > 100)) return null
+  let advanceThrough
+  try {
+    advanceThrough = parseAdvanceThrough(row.advanceThrough, date)
+  } catch {
+    return null
+  }
+  if (advanceThrough && months.length) return null
   const periods = [...months].sort((a, b) => a - b).map(month => `${year}-${String(month).padStart(2, '0')}-01`)
-  return { memberId: memberId || null, name: name.trim(), date, amount, periods }
+  return { memberId: memberId || null, name: name.trim(), date, amount, periods, transactionId, advanceThrough }
 }
 
 export async function getDuesPreviews(client, payments, session) {
@@ -57,11 +66,11 @@ export async function getDuesPreviews(client, payments, session) {
     }
     const key = member ? `member:${member.id}` : `name:${payment.name.toLowerCase()}`
     const previous = earlier.get(key) || []
-    const months = await previewMonthlyDues(client, {
+    const plan = await previewMonthlyDues(client, {
       ...payment, memberId: member?.id || null, monthlyAmount: member?.monthly_amount,
     }, previous)
-    earlier.set(key, [...previous, ...months])
-    previews.push(months.length ? { months } : { error: 'Choose specific months to preview this payment.' })
+    if (!plan.waivedSelection && Number(plan.remaining) === 0) earlier.set(key, [...previous, ...plan.months])
+    previews.push({ ...plan, needsMonthlyAmount: !(Number(member?.monthly_amount) > 0) })
   }
   return previews
 }
@@ -83,7 +92,7 @@ export default async function handler(req, res) {
   if (!Array.isArray(rows) || rows.length < 1 || rows.length > (session.role === 'collector' ? 1 : 50)) {
     return res.status(400).json({ error: 'Invalid preview rows' })
   }
-  const payments = rows.map(parsePayment)
+  const payments = rows.map(row => parsePayment(row, session.role))
   if (rows.some((row, index) => row !== null && !payments[index])) {
     return res.status(400).json({ error: 'Enter a valid member, date, amount, and month selection.' })
   }

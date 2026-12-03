@@ -1,3 +1,4 @@
+import { transactionDescription } from '../_transaction-description.js'
 import { SignJWT, jwtVerify } from 'jose'
 import { pinIdentity } from '../auth.js'
 import { getSecret, rateLimitLogin, resetLoginRateLimit } from '../_security.js'
@@ -140,7 +141,10 @@ async function snapshot(req, res, account) {
         'SELECT name, type::text FROM transaction_categories WHERE is_active = true ORDER BY type, name'
       )
       const enums = await getEnumValues(client, ['payment_method'])
-      Object.assign(copy, { account, transactions, members, dues, categories, paymentMethods: enums.payment_method })
+      Object.assign(copy, {
+        account, members, dues, categories, paymentMethods: enums.payment_method,
+        transactions: transactions.map(row => ({ ...row, note: transactionDescription(row.note, row.category, row.type) })),
+      })
     }
     await client.query('COMMIT')
   } catch (error) {

@@ -180,21 +180,19 @@ supports one `resource`:
 
 - `overview`: latest transactions, summary totals, member count, and category options.
   Supports `q`, `type`, `category`, `from`, `to`, and `page`.
-- `transactions`: paginated transaction history. Supports `page`, `pageSize`, `q`,
-  and `type`.
+- `transactions`: paginated transaction history, including receipts and dues allocations.
+  Supports `page`, `pageSize`, `q`, `type`, a `member` UUID, and a `dueMonth` in `YYYY-MM` format.
 - `members`: paginated `profiles` with `role = 'member'`. Supports `page`, `pageSize`,
   `q`, and `status`.
 - `dues`: paginated `monthly_dues` joined to `profiles` by `member_id`. Supports
   `year`, `month` (1–12, or 0 for all months), `page`, and `pageSize`.
-- `dues-matrix`: member-by-month dues for a selected `year`, with optional member
-  `search`, `page`, and `pageSize`. A member's dues begin in the month of their first
-  confirmed income transaction in the `Imam Hadya` category (also accepting the
-  existing `Imam Hadiya` spelling) when a monthly amount is configured. Later months
-  through the current month are calculated for display. When creating or editing a
-  qualifying transaction, admins can select one or more due months and a year; the
-  payment is split across those months. Without a selection, new payments cover the
-  oldest outstanding balance first and continue into later months. For a member with
-  no dues history, the transaction month starts the schedule. Apply
+- `dues-matrix`: member-by-month dues for a selected `year`. Supports a `member` UUID
+  for member history, plus `search`, `page`, and `pageSize` for the dues sheet.
+  Existing monthly balances keep their recorded rates. Automatic Imam Hadiya payments
+  cover outstanding balances through the payment month, oldest first. Staff can choose
+  specific months or use `advanceThrough` in `YYYY-MM` format to extend automatic
+  allocation. For a member with a monthly amount and no prior dues or payments, the
+  transaction month starts the schedule. Apply
   `migrations/003_automatic_dues_allocations.sql` before deploying. Admins can `POST` to
   `resource=dues-refresh` to process existing confirmed Imam Hadya transactions whose
   `monthly_due_id` is null. The refresh creates or finds the due for each transaction's

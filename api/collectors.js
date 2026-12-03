@@ -1,3 +1,4 @@
+import { transactionDescription } from './_transaction-description.js'
 import { jwtVerify } from 'jose'
 import { getPool } from './_db.js'
 import { getSecret, applyCors, readSessionToken } from './_security.js'
@@ -72,7 +73,7 @@ export default async function handler(req, res) {
         date: fmtDate(r.date),
         category: r.category || 'Uncategorized',
         amount,
-        note: r.note || '',
+        note: transactionDescription(r.note, r.category, r.type),
       })
     })
 

@@ -10,7 +10,7 @@ import DuesPaymentPreview from '../components/DuesPaymentPreview.jsx'
 import { useAuth } from '../hooks/useAuth.js'
 import { useCollectorData } from '../hooks/useCollectorData.js'
 import useMetadata from '../hooks/useMetadata.js'
-import { formatTaka, formatDate } from '../utils/formatters.js'
+import { formatTaka } from '../utils/formatters.js'
 import { COLORS } from '../constants.js'
 import AdminWorkspace from './AdminWorkspace.jsx'
 
@@ -29,7 +29,6 @@ function TransactionForm({ enteredBy, onSaved }) {
   const [memberSuggestions, setMemberSuggestions] = useState([])
   const [memberSearchStatus, setMemberSearchStatus] = useState('idle')
   const [memberSearchError, setMemberSearchError] = useState('')
-  const [descriptionTouched, setDescriptionTouched] = useState(false)
   const [newMemberPrompt, setNewMemberPrompt] = useState(null)
   const [memberDetailForm, setMemberDetailForm] = useState({ phone: '', email: '', address: '', areaId: '', monthlyAmount: '', status: '' })
   const [memberDetailStatus, setMemberDetailStatus] = useState('idle')
@@ -74,23 +73,6 @@ function TransactionForm({ enteredBy, onSaved }) {
     }
   }, [memberQuery])
 
-  // Default statement for Friday / Magrib collections
-  useEffect(() => {
-    if (descriptionTouched) return
-    const isFriday = form.category === 'Friday Collection' || new Date(form.date).getDay() === 5
-    const isMagrib = form.category === 'Magrib Donation'
-    if (!isFriday && !isMagrib) return
-    const dateText = formatDate(form.date)
-    const amountText = form.amount ? `${form.amount} টাকা` : ''
-    let text = ''
-    if (isFriday) {
-      text = `${dateText} তারিখের জুমা কালেকশন${amountText ? ' ' + amountText : ''}`.trim()
-    } else {
-      text = `${dateText} তারিখে মাগরিব নামাজের পর দান${amountText ? ' ' + amountText : ''}`.trim()
-    }
-    setForm(f => (f.description === text ? f : { ...f, description: text }))
-  }, [form.category, form.date, form.amount, descriptionTouched])
-
   const categoryRows = metadata?.transactionCategories || []
   const transactionTypes = [...new Set(categoryRows.map(item => item.type).filter(Boolean))]
   const selectedType = transactionTypes.includes(form.type)
@@ -131,14 +113,13 @@ function TransactionForm({ enteredBy, onSaved }) {
       const res = await fetch('/api/add-transaction', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, createMember: !isMonthlyDueCategory && !form.memberId && !!form.donorName.trim() && form.createMember, type: selectedType, paymentMethod: selectedPaymentMethod, enteredBy })
+        body: JSON.stringify({ ...form, advanceThrough: isMonthlyDueCategory && !form.dueMonths.length ? form.advanceThrough : undefined, createMember: !isMonthlyDueCategory && !form.memberId && !!form.donorName.trim() && form.createMember, type: selectedType, paymentMethod: selectedPaymentMethod, enteredBy })
       })
       const data = await readJsonResponse(res, 'We couldn’t save the transaction. Try again. If the problem continues, contact the site administrator.')
       setStatus('success')
       setForm(empty)
       setMemberQuery('')
       setMemberSuggestions([])
-      setDescriptionTouched(false)
       if (data?.newMember && data?.memberId) {
         setNewMemberPrompt({
           id: data.memberId,
@@ -212,7 +193,7 @@ function TransactionForm({ enteredBy, onSaved }) {
           <div>
             <label style={lbl}>Date / তারিখ *</label>
             <input type="date" required value={form.date} onChange={e => {
-              setForm(current => ({ ...current, date: e.target.value, dueYear: Number(e.target.value.slice(0, 4)) }))
+              setForm(current => ({ ...current, date: e.target.value, advanceThrough: '', dueYear: current.dueMonths.length ? current.dueYear : Number(e.target.value.slice(0, 4)) }))
             }} {...inp()} />
           </div>
           <div>
@@ -233,7 +214,7 @@ function TransactionForm({ enteredBy, onSaved }) {
 
         <div>
           <label style={lbl}>Description / বিবরণ (optional)</label>
-          <input type="text" placeholder="e.g. Friday donation" value={form.description} onChange={e => { set('description', e.target.value); setDescriptionTouched(true) }} {...inp()} />
+          <input type="text" placeholder={form.category ? `Defaults to ${form.category}` : 'Optional'} value={form.description} onChange={e => set('description', e.target.value)} {...inp()} />
         </div>
 
         <div>
@@ -331,7 +312,7 @@ function TransactionForm({ enteredBy, onSaved }) {
               </details>
               <small style={{ display: 'block', marginTop: 6, color: 'var(--c-muted)', fontSize: 12 }}>
                 {form.dueMonths.length
-                  ? 'The payment is applied to the selected months in order. Without a monthly amount, it is split evenly.'
+                  ? 'The payment covers balances in the selected months in order. If none has a known amount, the payment is split evenly.'
                   : 'Without a month selection, the payment covers the oldest unpaid dues first.'}
               </small>
             </div>
@@ -365,7 +346,7 @@ function TransactionForm({ enteredBy, onSaved }) {
           </div>
         </div>
 
-        {isMonthlyDueCategory && <DuesPaymentPreview row={form} />}
+        {isMonthlyDueCategory && <DuesPaymentPreview row={form} onAdvanceThrough={value => set('advanceThrough', value)} />}
 
         <div>
           <label style={lbl}>Additional Notes / অতিরিক্ত মন্তব্য</label>

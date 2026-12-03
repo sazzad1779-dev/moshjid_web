@@ -1,6 +1,6 @@
 import React, { Fragment, useEffect, useRef, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
-import DuesPaymentPreview from '../../components/DuesPaymentPreview.jsx'
+import { DuesAllocationPreview, duesPreviewPayment, useDuesPreviews } from '../../components/DuesPaymentPreview.jsx'
 import { getRequestErrorMessage, readJsonResponse } from '../../utils/requestErrors.js'
 import { MONTHS } from './AdminShared.jsx'
 
@@ -92,6 +92,9 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
   const [submission, setSubmission] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  const duesPreviews = useDuesPreviews(open
+    ? rows.map(row => isDuesRow(row) && !row.editingName ? duesPreviewPayment(row) : null)
+    : [])
 
   useEffect(() => {
     const element = dialog.current
@@ -115,7 +118,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
 
   const applyToAll = (field, value, label) => {
     setError(null)
-    setRows(current => current.map(row => ({ ...row, [field]: value })))
+    setRows(current => current.map(row => ({ ...row, [field]: value, ...(field === 'date' && { advanceThrough: '' }) })))
     setBulkNotice(`${label} applied to ${rows.length} row${rows.length === 1 ? '' : 's'}.`)
   }
 
@@ -128,7 +131,10 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
     }
     const batch = submission || {
       id: crypto.randomUUID(),
-      rows: rows.map(({ key, editingName, ...row }) => ({ ...row, dueYear: row.dueYear || row.date.slice(0, 4) })),
+      rows: rows.map(({ key, editingName, ...row }) => ({
+        ...row, dueYear: row.dueYear || row.date.slice(0, 4),
+        advanceThrough: isDuesRow(row) && !row.dueMonths.length ? row.advanceThrough : undefined,
+      })),
     }
     setSubmission(batch)
     setSaving(true)
@@ -214,7 +220,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                           <tr className={rowError ? 'admin-batch-row-error' : undefined}>
                             <td>{number}</td>
                             <td><MemberName row={row} number={number} onChange={set} /></td>
-                            <td><input aria-label={`Row ${number} date`} type="date" required value={row.date} onChange={event => set({ date: event.target.value })} /></td>
+                            <td><input aria-label={`Row ${number} date`} type="date" required value={row.date} onChange={event => set({ date: event.target.value, advanceThrough: '' })} /></td>
                             <td><select aria-label={`Row ${number} type`} required value={row.type} onChange={event => set({ type: event.target.value, category: '', dueMonths: [], dueYear: '' })}>
                               <option value="">Choose</option>{types.map(type => <option key={type}>{type}</option>)}
                             </select></td>
@@ -239,7 +245,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                                   {isDue ? 'Description and dues months' : 'Description'}
                                   {row.dueMonths.length > 0 && ` · ${row.dueMonths.length} selected`}
                                 </summary>
-                                <label>Description<input maxLength={5000} value={row.description} onChange={event => set({ description: event.target.value })} /></label>
+                                <label>Description<input placeholder={row.category || 'Optional'} maxLength={5000} value={row.description} onChange={event => set({ description: event.target.value })} /></label>
                                 {isDue && (
                                   <>
                                     <div className="admin-transaction-month-options" role="group" aria-label={`Row ${number} dues months`}>
@@ -258,7 +264,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                               </details>
                               {isDue && (row.editingName
                                 ? <div className="dues-payment-preview">Select a member or leave the name field to preview dues months.</div>
-                                : <DuesPaymentPreview row={row} />)}
+                                : <DuesAllocationPreview row={row} preview={duesPreviews[number - 1]} onAdvanceThrough={advanceThrough => set({ advanceThrough })} />)}
                               {rowError && <p className="admin-batch-error" role="alert">Row {number}. {error.message}</p>}
                             </td>
                           </tr>
@@ -269,7 +275,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                 </table>
               </div>
               <button type="button" className="admin-button admin-button--quiet" onClick={addRow} disabled={rows.length >= 50}><Plus size={16} /> Add row</button>
-              {rows.length > 1 && rows.some(isDuesRow) && <small>Dues previews use saved payments. If a member appears more than once, saving applies their payments in row order.</small>}
+              {rows.length > 1 && rows.some(isDuesRow) && <small>When a member appears more than once, payments are applied in row order.</small>}
               {rows.length === 50 && <small>50 rows per batch.</small>}
             </fieldset>
             {metadataStatus === 'loading' && <div role="status">Loading form choices…</div>}

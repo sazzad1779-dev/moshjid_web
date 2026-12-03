@@ -21,3 +21,6 @@ export const formatPercent = (value, decimals = 1) => {
   if (!isFinite(value)) return '0%'
   return value.toFixed(decimals) + '%'
 }
+export const formatDuesAmount = amount => '৳' + Number(amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+
+export const formatDuesAllocation = ({ period, amount }) => `${formatMonthLabel(period)} · ${formatDuesAmount(amount)}`
