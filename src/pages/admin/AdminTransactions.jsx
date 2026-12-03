@@ -31,7 +31,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
   const [searchParams] = useSearchParams()
   const member = memberId || searchParams.get('member') || ''
   const year = searchParams.get('year')
-  const transactionsUrl = memberId ? `/admin/members/${memberId}${year ? `?year=${encodeURIComponent(year)}` : ''}` : '/admin/transactions'
+  const transactionsUrl = memberId ? `/admin/members/${memberId}?view=transactions${year ? `&year=${encodeURIComponent(year)}` : ''}` : '/admin/transactions'
   const dueMonth = searchParams.get('dueMonth') || ''
   const [queryInput, setQueryInput] = useState('')
   const [query, setQuery] = useState('')
@@ -198,16 +198,16 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
 
   return (
     <>
-      <PageTitle
+      {!memberId && <PageTitle
         title="Transactions"
-        description={memberId ? undefined : 'Find, add, and manage income and expense records.'}
+        description="Find, add, and manage income and expense records."
         action={transactionForm && (
           <div className="admin-batch-tools">
             <button type="button" className="admin-button admin-button--quiet" onClick={() => setAddingBatch(true)}><Plus size={16} /> Add multiple</button>
             <button type="button" className="admin-button admin-button--primary" onClick={() => setAdding(current => !current)}>{adding ? <X size={16} /> : <Plus size={16} />}{adding ? 'Close form' : 'Add transaction'}</button>
           </div>
         )}
-      />
+      />}
       {transactionForm && (
         <AdminTransactionBatch
           open={addingBatch}
@@ -223,7 +223,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
         />
       )}
       {dueMonth && (
-        <div className="admin-data-status">
+        <div className="admin-data-status admin-transaction-month-filter">
           <span>Showing payments applied to {formatMonthLabel(dueMonth)}. The transaction date is when the payment was recorded.</span>
           <Link className="text-link" to={transactionsUrl} onClick={() => {
             setPage(1)
@@ -236,9 +236,10 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
       )}
       {mutationError && !editing && <div className="admin-data-status admin-data-status--error" role="alert">{mutationError}</div>}
       {saveMessage && <div className="admin-data-status admin-data-status--success" role="status">{saveMessage}</div>}
-      <section className="admin-panel admin-list-panel">
+      <section className="admin-panel admin-list-panel" aria-label={memberId ? 'Member transactions' : undefined}>
+        {memberId && <div className="admin-panel-heading"><h2>Transaction history</h2></div>}
         <form className="admin-toolbar admin-transaction-toolbar" onSubmit={applySearch}>
-          <label className="admin-search"><Search size={17} /><input value={queryInput} onChange={event => setQueryInput(event.target.value)} placeholder="Search description, member, or receipt..." /></label>
+          <label className="admin-search"><Search size={17} /><input value={queryInput} onChange={event => setQueryInput(event.target.value)} aria-label="Search transactions" placeholder={memberId ? 'Search description or receipt' : 'Search description, member, or receipt...'} /></label>
           <select aria-label="Filter transactions by type" disabled={metadataStatus !== 'ready'} value={type} onChange={event => changeType(event.target.value)}>
             <option value="all">All types</option>
             {(metadata?.transactionTypes || []).map(value => <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
@@ -259,7 +260,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
         {status === 'ready' && (
           <>
             {transactions.length
-              ? <TransactionTable scrollLabel="Transactions table" transactions={transactions} onEdit={startEditing} onDelete={setRemoving} />
+              ? <TransactionTable scrollLabel="Transactions table" showMember={!memberId} transactions={transactions} onEdit={startEditing} onDelete={setRemoving} />
               : <EmptyState icon={ArrowLeftRight} title="No transactions found" description="There are no records matching these filters." />}
             <Pagination page={page} pageCount={pageCount} total={data.total} pageSize={data.pageSize} onChange={setPage} />
           </>

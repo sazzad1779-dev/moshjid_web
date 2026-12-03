@@ -24,7 +24,7 @@ export default function MemberDues({ member, year, monthNames, transactionPath =
       <div className="admin-dues-detail-heading"><strong>Monthly breakdown</strong><span>{outstanding ? `${outstanding} month${outstanding === 1 ? '' : 's'} outstanding` : 'No outstanding months'}</span></div>
       {member.totalPaid > 0 && <p className="admin-help-text">Select a paid amount to see its transactions.</p>}
       {memberMonths.length ? (
-        <div className="admin-table-scroll">
+        <div className="admin-table-scroll" role="region" aria-label="Monthly dues table" tabIndex={0}>
           <table className="admin-table admin-dues-detail-table">
             <thead><tr><th>Month</th><th>Status</th><th className="admin-align-right">Due</th><th className="admin-align-right">Paid</th><th className="admin-align-right">Balance</th></tr></thead>
             <tbody>{memberMonths.map(month => (

@@ -1659,3 +1659,111 @@
     height: max(220px, 60dvh);
   }
 }
+
+.admin-member-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--page-gap);
+}
+
+.admin-member-history .page-heading {
+  overflow-wrap: anywhere;
+}
+
+.admin-history-nav {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--c-border-strong);
+}
+
+.admin-history-nav a {
+  padding: 11px clamp(10px, 2vw, 18px);
+  color: var(--c-muted);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+}
+
+.admin-history-nav a:hover,
+.admin-history-nav a[aria-current='page'] {
+  color: var(--c-primary);
+  background: var(--c-primary-soft);
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+}
+
+.admin-history-nav a[aria-current='page'] {
+  border-bottom-color: var(--c-primary);
+}
+
+.admin-member-dues {
+  padding-bottom: var(--panel-padding);
+}
+
+.admin-member-dues .admin-panel-heading,
+.admin-member-history .admin-transaction-month-filter {
+  flex-wrap: wrap;
+}
+
+.admin-member-dues .admin-select-label input {
+  width: 5rem;
+}
+
+.admin-member-dues .admin-dues-member-meta span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.admin-member-dues .admin-dues-detail-stats strong {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.admin-member-dues .admin-help-text {
+  margin: 0 0 10px;
+}
+
+.admin-member-history .admin-list-panel > .admin-table-scroll {
+  flex: initial;
+  min-height: 0;
+  height: auto;
+  overflow-x: auto;
+}
+
+.admin-member-history .admin-list-panel .admin-table {
+  min-width: 580px;
+}
+
+.admin-member-history .admin-list-panel .admin-description,
+.admin-member-history .admin-transaction-allocations {
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.admin-member-history .admin-list-panel .admin-description {
+  min-width: 150px;
+}
+
+.admin-transaction-mobile-meta {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .admin-member-history .admin-list-panel .admin-table,
+  .admin-member-history .admin-list-panel .admin-description {
+    min-width: 0;
+  }
+
+  .admin-member-history :is(.admin-transaction-date, .admin-transaction-category, .admin-transaction-type) {
+    display: none;
+  }
+
+  .admin-member-history .admin-transaction-mobile-meta {
+    display: block;
+    margin-top: 4px;
+    color: var(--c-muted);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

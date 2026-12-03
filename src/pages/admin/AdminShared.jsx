@@ -43,25 +43,30 @@ export function EmptyState({ icon: Icon, title, description }) {
   )
 }
 
-export function TransactionTable({ transactions, compact = false, onEdit, onDelete, actionsDisabled = false, scrollLabel }) {
+export function TransactionTable({ transactions, compact = false, onEdit, onDelete, actionsDisabled = false, scrollLabel, showMember = true }) {
   const canManage = !compact && (onEdit || onDelete)
   return (
     <div className="admin-table-scroll" role={scrollLabel ? 'region' : undefined} aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}>
       <table className="admin-table">
-        <thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Type</th><th className="admin-align-right">Amount</th>{canManage && <th className="admin-align-right">Actions</th>}</tr></thead>
+        <thead><tr><th className="admin-transaction-date">Date</th><th>Description</th><th className="admin-transaction-category">Category</th><th className="admin-transaction-type">Type</th><th className="admin-align-right">Amount</th>{canManage && <th className="admin-align-right">Actions</th>}</tr></thead>
         <tbody>{transactions.map((transaction, index) => (
           <tr key={transaction.id || `${transaction.date}-${index}`}>
-            <td className="admin-nowrap">{formatDate(transaction.date)}</td>
+            <td className="admin-nowrap admin-transaction-date">{formatDate(transaction.date)}</td>
             <td>
               <div className="admin-description">{transaction.description || transaction.note || '—'}</div>
-              {(transaction.memberName || transaction.donorName) && <small className="admin-mono">{transaction.memberName || transaction.donorName}</small>}
+              {!showMember && (
+                <small className="admin-transaction-mobile-meta">
+                  {formatDate(transaction.date)} · {transaction.category || 'Uncategorized'} · {transaction.type || 'other'}
+                </small>
+              )}
+              {showMember && (transaction.memberName || transaction.donorName) && <small className="admin-mono">{transaction.memberName || transaction.donorName}</small>}
               {transaction.receiptNumber && <div><small className="admin-mono">Receipt {transaction.receiptNumber}</small></div>}
               {transaction.allocations?.length > 0 && (
-                <div><small>{transaction.allocations.map(formatDuesAllocation).join(', ')}</small></div>
+                <div className="admin-transaction-allocations"><small>{transaction.allocations.map(formatDuesAllocation).join(', ')}</small></div>
               )}
             </td>
-            <td>{transaction.category || 'Uncategorized'}</td>
-            <td><span className={`admin-type admin-type--${transaction.type || 'other'}`}>{transaction.type === 'income' ? <ArrowDownLeft size={14} /> : transaction.type === 'expense' ? <ArrowUpRight size={14} /> : <ArrowLeftRight size={14} />}{transaction.type || 'other'}</span></td>
+            <td className="admin-transaction-category">{transaction.category || 'Uncategorized'}</td>
+            <td className="admin-transaction-type"><span className={`admin-type admin-type--${transaction.type || 'other'}`}>{transaction.type === 'income' ? <ArrowDownLeft size={14} /> : transaction.type === 'expense' ? <ArrowUpRight size={14} /> : <ArrowLeftRight size={14} />}{transaction.type || 'other'}</span></td>
             <td className={`admin-align-right admin-amount ${transaction.type === 'income' ? 'is-income' : transaction.type === 'expense' ? 'is-expense' : ''}`}>{formatDuesAmount(transaction.amount)}</td>
             {canManage && <td><div className="admin-row-actions">{onEdit && <button type="button" className="admin-icon-button" aria-label={`Edit transaction ${transaction.id}`} onClick={() => onEdit(transaction)} disabled={actionsDisabled}><Pencil size={15} /></button>}{onDelete && <button type="button" className="admin-icon-button admin-icon-button--danger" aria-label={`Delete transaction ${transaction.id}`} onClick={() => onDelete(transaction)} disabled={actionsDisabled}><Trash2 size={15} /></button>}</div></td>}
           </tr>
