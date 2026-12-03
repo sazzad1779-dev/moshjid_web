@@ -15,7 +15,8 @@ export function duesPreviewPayment(row, isDue) {
 }
 
 export function useDuesPreviews(payments) {
-  const body = payments.some(Boolean) ? JSON.stringify({ rows: payments }) : ''
+  const ready = payments.filter(Boolean)
+  const body = ready.length ? JSON.stringify({ rows: ready }) : ''
   const [result, setResult] = useState(null)
 
   useEffect(() => {
@@ -43,8 +44,12 @@ export function useDuesPreviews(payments) {
   }, [body])
 
   if (!body) return []
-  if (result?.body !== body) return payments.map(payment => payment && { loading: true })
-  return result.previews || payments.map(payment => payment && { error: result.error })
+  let index = 0
+  return payments.map(payment => {
+    if (!payment) return null
+    if (result?.body !== body) return { loading: true }
+    return result.previews ? result.previews[index++] : { error: result.error }
+  })
 }
 
 export default function DuesPaymentPreview({ preview }) {

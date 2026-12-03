@@ -16,6 +16,7 @@ function newRow(previous = {}, key = 1) {
     paymentMethod: 'cash',
     donorName: '',
     memberId: '',
+    editingName: false,
     amount: '',
     description: '',
     dueMonths: [],
@@ -52,14 +53,17 @@ function MemberName({ row, number, onChange }) {
 
   return (
     <div onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setSearch(false)
+      if (!event.currentTarget.contains(event.relatedTarget)) {
+        setSearch(false)
+        if (row.editingName) onChange({ editingName: false })
+      }
     }}>
       <input aria-label={`Row ${number} person`} id={`batch-person-${row.key}`} value={row.donorName} maxLength={500} autoComplete="off" onChange={event => {
         const name = event.target.value
         setResults([])
         setStatus(name.trim().length >= 2 && name.trim().length <= 100 ? 'Searching members…' : '')
         setSearch(true)
-        onChange({ donorName: name, memberId: '' })
+        onChange({ donorName: name, memberId: '', editingName: true })
       }} />
       {row.memberId && <small>Member linked</small>}
       {search && status && <small role="status">{status}</small>}
@@ -67,7 +71,7 @@ function MemberName({ row, number, onChange }) {
         <div className="admin-batch-member-results" aria-label={`Row ${number} matching members`}>
           {results.map(member => (
             <button type="button" key={member.id} className="admin-button admin-button--quiet" onClick={() => {
-              onChange({ donorName: member.fullName, memberId: member.id })
+              onChange({ donorName: member.fullName, memberId: member.id, editingName: false })
               setSearch(false)
               document.getElementById(`batch-person-${row.key}`)?.focus()
             }}>
@@ -88,7 +92,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
   const [submission, setSubmission] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
-  const duesPreviews = useDuesPreviews(open ? rows.map(row => duesPreviewPayment(row, isDuesRow(row))) : [])
+  const duesPreviews = useDuesPreviews(open ? rows.map(row => duesPreviewPayment(row, isDuesRow(row) && !row.editingName)) : [])
 
   useEffect(() => {
     const element = dialog.current
@@ -125,7 +129,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
     }
     const batch = submission || {
       id: crypto.randomUUID(),
-      rows: rows.map(({ key, ...row }) => ({ ...row, dueYear: row.dueYear || row.date.slice(0, 4) })),
+      rows: rows.map(({ key, editingName, ...row }) => ({ ...row, dueYear: row.dueYear || row.date.slice(0, 4) })),
     }
     setSubmission(batch)
     setSaving(true)
@@ -253,7 +257,9 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                                   </>
                                 )}
                               </details>
-                              {isDue && <DuesPaymentPreview preview={duesPreviews[index]} />}
+                              {isDue && (row.editingName
+                                ? <div className="dues-payment-preview">Select a member or leave the name field to preview dues months.</div>
+                                : <DuesPaymentPreview preview={duesPreviews[index]} />)}
                               {rowError && <p className="admin-batch-error" role="alert">Row {number}. {error.message}</p>}
                             </td>
                           </tr>
