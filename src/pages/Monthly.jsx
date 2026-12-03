@@ -5,7 +5,7 @@ import {
 } from 'recharts'
 import ChartShell from '../components/ChartShell.jsx'
 import MiniKpi from '../components/MiniKpi.jsx'
-import TableShell from '../components/TableShell.jsx'
+import TransactionRecords from '../components/TransactionRecords.jsx'
 import StatusDot from '../components/StatusDot.jsx'
 import ProgressBar from '../components/ProgressBar.jsx'
 import { formatTaka, formatMonthLabel, formatDate, formatPercent } from '../utils/formatters.js'
@@ -200,18 +200,7 @@ export default function Monthly({ rows, summary }) {
 
       {/* ── Row 3: Transaction Table ── */}
       <ChartShell title={`Transactions — ${formatMonthLabel(sel.month)}`} subtitle="All entries for selected month">
-        <TableShell
-          data={selTxns}
-          columns={[
-            { header: 'Date', key: 'date', width: '120px', render: r => formatDate(r.date) },
-            { header: 'Type', key: 'type', render: r => <StatusDot type={r.type} /> },
-            { header: 'Category', key: 'category' },
-            { header: 'Amount', key: 'amount', align: 'right',
-              render: r => <strong style={{ color: r.type === 'income' ? COLORS.income : COLORS.expense }}>{formatTaka(r.amount)}</strong> },
-            { header: 'Note', key: 'note' },
-          ]}
-          emptyText="No transactions found for this month."
-        />
+        <TransactionRecords rows={selTxns} emptyText="No transactions found for this month." />
       </ChartShell>
 
     </div>

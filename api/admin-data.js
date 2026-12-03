@@ -517,7 +517,13 @@ async function refreshMonthlyDues(pool) {
 
 async function getTransactions(pool, searchParams, resource) {
   const params = []
-  const where = addTransactionFilters(searchParams, params)
+  let where = addTransactionFilters(searchParams, params)
+  const id = resource === 'transactions' ? searchParams.get('id') : null
+  if (id !== null) {
+    if (!id.trim() || id.length > 100) throw new Error('Invalid transaction id')
+    params.push(id)
+    where += ` AND t.id::text = $${params.length}`
+  }
   const pageSize = resource === 'overview' ? 5 : getIntegerParam(searchParams, 'pageSize', 10, 1, PAGE_SIZE_MAX)
   const page = getIntegerParam(searchParams, 'page', 1, 1, 100000)
   const offset = (page - 1) * pageSize

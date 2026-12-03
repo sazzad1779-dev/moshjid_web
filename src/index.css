@@ -841,6 +841,85 @@ textarea:focus-visible {
   }
 }
 
+.transaction-records {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.transaction-records__hint {
+  margin: 0 0 12px;
+  color: var(--c-muted);
+  font-size: .875rem;
+}
+
+.transaction-record {
+  padding: 12px 14px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.transaction-record__summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+
+.transaction-record__summary > div {
+  display: grid;
+  gap: 4px;
+}
+
+.transaction-record__summary time {
+  color: var(--c-muted);
+  font-size: .875rem;
+}
+
+.transaction-record__amount {
+  justify-items: end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.transaction-record__amount[data-type='income'] > strong { color: var(--c-income); }
+.transaction-record__amount[data-type='expense'] > strong { color: var(--c-expense); }
+
+.transaction-record__toggle {
+  min-height: 34px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: .875rem;
+}
+
+.transaction-record__details {
+  margin-top: 6px;
+  padding: 12px;
+  border-radius: var(--radius-xs);
+  background: var(--c-surface-2);
+}
+
+.transaction-record__details dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.transaction-record__details dt {
+  color: var(--c-muted);
+  font-size: .875rem;
+}
+
+.transaction-record__details dd { margin: 2px 0 0; }
+.transaction-record__details p { margin: 0 0 12px; white-space: pre-wrap; }
+
 .table-wrap {
   overflow-x: auto;
 }

@@ -14,7 +14,7 @@ export default function TransactionFilters({
         Search
         <input
           type="search"
-          placeholder="Category, note, or date"
+          placeholder="Category or date"
           value={search}
           onChange={event => onSearchChange(event.target.value)}
         />

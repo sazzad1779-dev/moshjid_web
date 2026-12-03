@@ -4,8 +4,7 @@ import {
   ResponsiveContainer, Cell
 } from 'recharts'
 import ChartShell from '../components/ChartShell.jsx'
-import TableShell from '../components/TableShell.jsx'
-import StatusDot from '../components/StatusDot.jsx'
+import TransactionRecords from '../components/TransactionRecords.jsx'
 import TransactionFilters from '../components/TransactionFilters.jsx'
 import CategorySummary from '../components/CategorySummary.jsx'
 import Pagination from '../components/Pagination.jsx'
@@ -117,16 +116,7 @@ export default function Transactions({ rows, summary, categories }) {
           </button>
         </div>
 
-        <TableShell
-          data={paginated}
-          columns={[
-            { header: 'Date', key: 'date', width: '120px', render: r => formatDate(r.date) },
-            { header: 'Type', key: 'type', render: r => <StatusDot type={r.type} /> },
-            { header: 'Category', key: 'category' },
-            { header: 'Amount', key: 'amount', align: 'right',
-              render: r => <strong style={{ color: r.type === 'income' ? COLORS.income : COLORS.expense }}>{formatTaka(r.amount)}</strong> },
-          ]}
-        />
+        <TransactionRecords rows={paginated} emptyText="No transactions match these filters." />
 
         <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={setCurrentPage} />
       </ChartShell>
