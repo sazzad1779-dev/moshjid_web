@@ -1,6 +1,6 @@
 import React, { Fragment, useEffect, useRef, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
-import DuesPaymentPreview, { duesPreviewPayment, useDuesPreviews } from '../../components/DuesPaymentPreview.jsx'
+import DuesPaymentPreview from '../../components/DuesPaymentPreview.jsx'
 import { getRequestErrorMessage, readJsonResponse } from '../../utils/requestErrors.js'
 import { MONTHS } from './AdminShared.jsx'
 
@@ -92,7 +92,6 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
   const [submission, setSubmission] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
-  const duesPreviews = useDuesPreviews(open ? rows.map(row => duesPreviewPayment(row, isDuesRow(row) && !row.editingName)) : [])
 
   useEffect(() => {
     const element = dialog.current
@@ -259,7 +258,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                               </details>
                               {isDue && (row.editingName
                                 ? <div className="dues-payment-preview">Select a member or leave the name field to preview dues months.</div>
-                                : <DuesPaymentPreview preview={duesPreviews[index]} />)}
+                                : <DuesPaymentPreview row={row} />)}
                               {rowError && <p className="admin-batch-error" role="alert">Row {number}. {error.message}</p>}
                             </td>
                           </tr>
@@ -270,6 +269,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                 </table>
               </div>
               <button type="button" className="admin-button admin-button--quiet" onClick={addRow} disabled={rows.length >= 50}><Plus size={16} /> Add row</button>
+              {rows.length > 1 && rows.some(isDuesRow) && <small>Dues previews use saved payments. If a member appears more than once, saving applies their payments in row order.</small>}
               {rows.length === 50 && <small>50 rows per batch.</small>}
             </fieldset>
             {metadataStatus === 'loading' && <div role="status">Loading form choices…</div>}
