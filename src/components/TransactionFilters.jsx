@@ -5,9 +5,11 @@ export default function TransactionFilters({
   type, onTypeChange,
   category, onCategoryChange,
   categories,
+  month, onMonthChange,
   dateStart, onDateStartChange,
   dateEnd, onDateEndChange,
 }) {
+  const fullMonth = Boolean(month)
   return (
     <div className="transaction-filters">
       <label className="transaction-filters__search">
@@ -35,12 +37,33 @@ export default function TransactionFilters({
         </select>
       </label>
       <label>
+        Month
+        <input
+          type="month"
+          value={month}
+          onChange={event => onMonthChange(event.target.value)}
+          title="Select a full month; start and end dates are skipped"
+        />
+      </label>
+      <label>
         From
-        <input type="date" value={dateStart} onChange={event => onDateStartChange(event.target.value)} />
+        <input
+          type="date"
+          value={dateStart}
+          disabled={fullMonth}
+          title={fullMonth ? 'Clear month to use a date range' : undefined}
+          onChange={event => onDateStartChange(event.target.value)}
+        />
       </label>
       <label>
         To
-        <input type="date" value={dateEnd} onChange={event => onDateEndChange(event.target.value)} />
+        <input
+          type="date"
+          value={dateEnd}
+          disabled={fullMonth}
+          title={fullMonth ? 'Clear month to use a date range' : undefined}
+          onChange={event => onDateEndChange(event.target.value)}
+        />
       </label>
     </div>
   )

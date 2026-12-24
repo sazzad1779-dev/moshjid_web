@@ -1,5 +1,5 @@
 import { ArrowDownLeft, ArrowUpRight, List, Tags, Wallet } from 'lucide-react'
-import React, { useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer,
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -10,13 +10,25 @@ import ChartShell from '../components/ChartShell.jsx'
 import TableShell from '../components/TableShell.jsx'
 import StatusDot from '../components/StatusDot.jsx'
 import ProgressBar from '../components/ProgressBar.jsx'
+import FinanceFilters from '../components/FinanceFilters.jsx'
 import { formatTaka, formatPercent } from '../utils/formatters.js'
+import { computeSummary, filterTransactions } from '../utils/computations.js'
 import { COLORS } from '../constants.js'
 
 const PALETTE = COLORS.palette
 
-export default function Dashboard({ rows, summary }) {
-  const { totalIncome, totalExpense, balance, categoryBreakdown, monthlySummary } = summary
+export default function Dashboard({ rows, categories = [] }) {
+  const [type, setType] = useState('all')
+  const [category, setCategory] = useState('all')
+  const [dateStart, setDateStart] = useState('')
+  const [dateEnd, setDateEnd] = useState('')
+
+  const filteredRows = useMemo(() =>
+    filterTransactions(rows, { type, category, dateStart, dateEnd }),
+    [rows, type, category, dateStart, dateEnd])
+
+  const filteredSummary = useMemo(() => computeSummary(filteredRows), [filteredRows])
+  const { totalIncome, totalExpense, balance, categoryBreakdown, monthlySummary } = filteredSummary
 
   // ---- derived data ----
   const expenseByCat = useMemo(() =>
@@ -40,7 +52,7 @@ export default function Dashboard({ rows, summary }) {
     monthlySummary.map(m => ({ ...m, balance: m.income - m.expense })),
     [monthlySummary])
 
-  const allCats = [...new Set(rows.map(r => r.category))].sort()
+  const allCats = [...new Set(filteredRows.map(r => r.category))].sort()
 
   // ---- helpers ----
   const pctOf = (val, total) => total > 0 ? ((val / total) * 100).toFixed(1) : '0.0'
@@ -63,16 +75,27 @@ export default function Dashboard({ rows, summary }) {
 
   const catSummary = useMemo(() => {
     const map = {}
-    rows.forEach(r => {
+    filteredRows.forEach(r => {
       if (!map[r.category]) map[r.category] = { category: r.category, income: 0, expense: 0, count: 0 }
       map[r.category][r.type] += r.amount
       map[r.category].count += 1
     })
     return Object.values(map).sort((a, b) => (b.income + b.expense) - (a.income + a.expense))
-  }, [rows])
+  }, [filteredRows])
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
+
+      {/* ── Filters ── */}
+      <ChartShell title="Dashboard Filters" subtitle="Filter all metrics, charts, and tables by type, category, and date">
+        <FinanceFilters
+          type={type} onTypeChange={setType}
+          category={category} onCategoryChange={setCategory}
+          categories={categories}
+          dateStart={dateStart} onDateStartChange={setDateStart}
+          dateEnd={dateEnd} onDateEndChange={setDateEnd}
+        />
+      </ChartShell>
 
       {/* ── KPI Row ── */}
       <div className="kpi-row">
@@ -80,7 +103,7 @@ export default function Dashboard({ rows, summary }) {
         <Kpi label="Total Expense" value={formatTaka(totalExpense)} color={COLORS.expense} icon={<ArrowUpRight size={20} aria-hidden="true" />} />
         <Kpi label="Available Balance" value={formatTaka(balance)} color={balance >= 0 ? COLORS.balance : COLORS.expense} icon={<Wallet size={20} aria-hidden="true" />} />
         <Kpi label="Active Categories" value={allCats.length} color={COLORS.accent} icon={<Tags size={20} aria-hidden="true" />} />
-        <Kpi label="Transactions" value={rows.length} color="var(--c-ink-2)" icon={<List size={20} aria-hidden="true" />} />
+        <Kpi label="Transactions" value={filteredRows.length} color="var(--c-ink-2)" icon={<List size={20} aria-hidden="true" />} />
       </div>
 
       {/* ── Row 2: Trend + Radar ── */}

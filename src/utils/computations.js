@@ -1,3 +1,13 @@
+export function getMonthDateRange(month) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) return null
+  const [year, monthNumber] = month.split('-').map(Number)
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
+  return {
+    from: `${month}-01`,
+    to: `${month}-${String(lastDay).padStart(2, '0')}`,
+  }
+}
+
 export function toMonthKey(date) {
   const d = parseDateValue(date)
   if (!d) return ''

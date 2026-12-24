@@ -2,6 +2,7 @@ import React, { cloneElement, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeftRight, Plus, Search, X } from 'lucide-react'
 import { formatDate, formatDuesAllocation, formatMonthLabel, formatTaka } from '../../utils/formatters.js'
+import { getMonthDateRange } from '../../utils/computations.js'
 import useAdminResource from '../../hooks/useAdminResource.js'
 import useMetadata from '../../hooks/useMetadata.js'
 import DuesPaymentPreview from '../../components/DuesPaymentPreview.jsx'
@@ -37,6 +38,9 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
   const [query, setQuery] = useState('')
   const [type, setType] = useState('all')
   const [category, setCategory] = useState('all')
+  const [month, setMonth] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
   const [sort, setSort] = useState('recently-added')
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
@@ -52,7 +56,10 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
   const [editMemberSuggestions, setEditMemberSuggestions] = useState([])
   const [editMemberSearchStatus, setEditMemberSearchStatus] = useState('idle')
   const [editMemberSearchError, setEditMemberSearchError] = useState('')
-  const { data, status, error, refetch } = useAdminResource('transactions', { q: query, type, category, sort, page, pageSize: PAGE_SIZE, member, dueMonth })
+  const monthRange = getMonthDateRange(month)
+  const from = monthRange?.from || fromDate
+  const to = monthRange?.to || toDate
+  const { data, status, error, refetch } = useAdminResource('transactions', { q: query, type, category, sort, page, pageSize: PAGE_SIZE, member, dueMonth, from, to })
   const { data: metadata, status: metadataStatus, error: metadataError } = useMetadata()
   const categoryOptions = metadata?.transactionCategories || []
   const categories = [...new Set(categoryOptions.filter(item => type === 'all' || item.type === type).map(item => item.name))]
@@ -107,6 +114,25 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
   const changeType = value => {
     setType(value)
     if (value !== 'all' && !categoryOptions.some(item => item.type === value && item.name === category)) setCategory('all')
+    setPage(1)
+  }
+
+  const changeMonth = value => {
+    setMonth(value)
+    setFromDate('')
+    setToDate('')
+    setPage(1)
+  }
+
+  const clearFilters = () => {
+    setQueryInput('')
+    setQuery('')
+    setType('all')
+    setCategory('all')
+    setMonth('')
+    setFromDate('')
+    setToDate('')
+    setSort('recently-added')
     setPage(1)
   }
 
@@ -226,11 +252,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
         <div className="admin-data-status admin-transaction-month-filter">
           <span>Showing payments applied to {formatMonthLabel(dueMonth)}. The transaction date is when the payment was recorded.</span>
           <Link className="text-link" to={transactionsUrl} onClick={() => {
-            setPage(1)
-            setQuery('')
-            setQueryInput('')
-            setType('all')
-            setCategory('all')
+            clearFilters()
           }}>{memberId ? 'View all member transactions' : 'View all transactions'}</Link>
         </div>
       )}
@@ -248,11 +270,44 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
             <option value="all">All categories</option>
             {categories.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
+          <label className="admin-date-filter">
+            <span>Month</span>
+            <input
+              aria-label="Filter transactions by month"
+              type="month"
+              value={month}
+              title="Select a full month; start and end dates are skipped"
+              onChange={event => changeMonth(event.target.value)}
+            />
+          </label>
+          <label className="admin-date-filter">
+            <span>From</span>
+            <input
+              aria-label="From date"
+              type="date"
+              value={fromDate}
+              disabled={Boolean(month)}
+              title={month ? 'Clear month to use a date range' : undefined}
+              onChange={event => { setFromDate(event.target.value); setPage(1) }}
+            />
+          </label>
+          <label className="admin-date-filter">
+            <span>To</span>
+            <input
+              aria-label="To date"
+              type="date"
+              value={toDate}
+              disabled={Boolean(month)}
+              title={month ? 'Clear month to use a date range' : undefined}
+              onChange={event => { setToDate(event.target.value); setPage(1) }}
+            />
+          </label>
           <select aria-label="Sort transactions" value={sort} onChange={event => { setSort(event.target.value); setPage(1) }}>
             <option value="recently-added">Recently added</option>
             <option value="transaction-date">Transaction date</option>
           </select>
           <button type="submit" className="admin-button admin-button--primary">Search</button>
+          <button type="button" className="admin-button admin-button--quiet" onClick={clearFilters}>Clear filters</button>
           {status === 'ready' && <div className="admin-result-count">{data.total} records</div>}
         </form>
         {status === 'loading' && <div className="admin-data-status" role="status">Loading transactions…</div>}

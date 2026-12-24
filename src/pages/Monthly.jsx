@@ -8,13 +8,18 @@ import MiniKpi from '../components/MiniKpi.jsx'
 import TransactionRecords from '../components/TransactionRecords.jsx'
 import StatusDot from '../components/StatusDot.jsx'
 import ProgressBar from '../components/ProgressBar.jsx'
+import FinanceFilters from '../components/FinanceFilters.jsx'
 import { formatTaka, formatMonthLabel, formatDate, formatPercent } from '../utils/formatters.js'
-import { toMonthKey, getMonthCategoryBreakdown } from '../utils/computations.js'
+import { toMonthKey, computeSummary, filterTransactions, getMonthDateRange } from '../utils/computations.js'
 import { COLORS } from '../constants.js'
 
-export default function Monthly({ rows, summary }) {
+export default function Monthly({ rows, summary, categories = [] }) {
   const { monthlySummary } = summary
   const [selectedMonth, setSelectedMonth] = useState('')
+  const [type, setType] = useState('all')
+  const [category, setCategory] = useState('all')
+  const [dateStart, setDateStart] = useState('')
+  const [dateEnd, setDateEnd] = useState('')
 
   useEffect(() => {
     if (!monthlySummary.length) return
@@ -28,10 +33,17 @@ export default function Monthly({ rows, summary }) {
     [monthlySummary, selectedMonth])
 
   const selTxns = useMemo(() =>
-    rows.filter(r => toMonthKey(r.date) === sel.month).sort((a, b) => new Date(b.date) - new Date(a.date)),
-    [rows, sel])
+    filterTransactions(
+      rows.filter(r => toMonthKey(r.date) === sel.month),
+      { type, category, dateStart, dateEnd }
+    ),
+    [rows, sel, type, category, dateStart, dateEnd])
 
-  const catBreakdown = useMemo(() => getMonthCategoryBreakdown(rows, sel.month), [rows, sel])
+  const filteredSummary = useMemo(() => computeSummary(selTxns), [selTxns])
+  const income = filteredSummary.totalIncome
+  const expense = filteredSummary.totalExpense
+  const catBreakdown = filteredSummary.categoryBreakdown
+  const monthRange = useMemo(() => getMonthDateRange(sel.month), [sel.month])
 
   // ---- day-by-day comparison for selected month ----
   const dayByDay = useMemo(() => {
@@ -54,11 +66,11 @@ export default function Monthly({ rows, summary }) {
   }, [selTxns])
 
   // ---- health metrics ----
-  const budgetPct = sel.income > 0 ? (sel.expense / sel.income) * 100 : 0
-  const savingsTarget = sel.income * 0.2
-  const actualSavings = sel.income - sel.expense
+  const budgetPct = income > 0 ? (expense / income) * 100 : 0
+  const savingsTarget = income * 0.2
+  const actualSavings = income - expense
   const savingsPct = savingsTarget > 0 ? (actualSavings / savingsTarget) * 100 : 0
-  const burnRate = sel.income > 0 ? (sel.expense / sel.income) : 0
+  const burnRate = income > 0 ? (expense / income) : 0
 
   // ---- category donut-like mini bars ----
   const maxCat = Math.max(...catBreakdown.map(c => c.amount), 1)
@@ -69,12 +81,16 @@ export default function Monthly({ rows, summary }) {
       {/* ── Month selector + KPIs ── */}
       <ChartShell
         title="Monthly Finance Review"
-        subtitle="Select a month to inspect daily activity"
+        subtitle="Select a month, then filter by type, category, or date"
         action={
           <select
             className="month-select"
             value={sel.month}
-            onChange={e => setSelectedMonth(e.target.value)}
+            onChange={e => {
+              setSelectedMonth(e.target.value)
+              setDateStart('')
+              setDateEnd('')
+            }}
             style={{ border: '1px solid var(--c-border-strong)', borderRadius: 10, padding: '10px 14px', fontSize: 14, minWidth: 200, background: 'var(--c-surface)', color: 'var(--c-ink)', cursor: 'pointer' }}
           >
             {monthlySummary.map(m => (
@@ -83,10 +99,22 @@ export default function Monthly({ rows, summary }) {
           </select>
         }
       >
+        <div style={{ marginBottom: 20 }}>
+          <FinanceFilters
+            type={type} onTypeChange={setType}
+            category={category} onCategoryChange={setCategory}
+            categories={categories}
+            dateStart={dateStart} onDateStartChange={setDateStart}
+            dateEnd={dateEnd} onDateEndChange={setDateEnd}
+            minDate={monthRange?.from}
+            maxDate={monthRange?.to}
+          />
+        </div>
+
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 20 }}>
-          <MiniKpi label="Income" value={formatTaka(sel.income)} color={COLORS.income} />
-          <MiniKpi label="Expense" value={formatTaka(sel.expense)} color={COLORS.expense} />
-          <MiniKpi label="Balance" value={formatTaka(sel.income - sel.expense)} color={sel.income - sel.expense >= 0 ? COLORS.balance : COLORS.expense} />
+          <MiniKpi label="Income" value={formatTaka(income)} color={COLORS.income} />
+          <MiniKpi label="Expense" value={formatTaka(expense)} color={COLORS.expense} />
+          <MiniKpi label="Balance" value={formatTaka(income - expense)} color={income - expense >= 0 ? COLORS.balance : COLORS.expense} />
           <MiniKpi label="Transactions" value={selTxns.length} color={COLORS.accent} />
         </div>
 
@@ -150,7 +178,7 @@ export default function Monthly({ rows, summary }) {
                   {formatPercent(budgetPct)}
                 </span>
               </div>
-              <ProgressBar value={sel.expense} max={sel.income} color={budgetPct > 100 ? COLORS.expense : COLORS.income} />
+              <ProgressBar value={expense} max={income} color={budgetPct > 100 ? COLORS.expense : COLORS.income} />
             </div>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 13 }}>
@@ -183,8 +211,8 @@ export default function Monthly({ rows, summary }) {
         <ChartShell title="Month Snapshot" subtitle="Quick numbers at a glance">
           <div style={{ display: 'grid', gap: 14 }}>
             {[
-              { label: 'Income per Transaction', value: selTxns.filter(r => r.type === 'income').length ? formatTaka(sel.income / selTxns.filter(r => r.type === 'income').length) : '৳0' },
-              { label: 'Expense per Transaction', value: selTxns.filter(r => r.type === 'expense').length ? formatTaka(sel.expense / selTxns.filter(r => r.type === 'expense').length) : '৳0' },
+              { label: 'Income per Transaction', value: selTxns.filter(r => r.type === 'income').length ? formatTaka(income / selTxns.filter(r => r.type === 'income').length) : '৳0' },
+              { label: 'Expense per Transaction', value: selTxns.filter(r => r.type === 'expense').length ? formatTaka(expense / selTxns.filter(r => r.type === 'expense').length) : '৳0' },
               { label: 'Largest Single Entry', value: formatTaka(selTxns.length ? Math.max(...selTxns.map(r => r.amount)) : 0) },
               { label: 'Active Categories', value: catBreakdown.length },
             ].map((item, i) => (
@@ -200,7 +228,7 @@ export default function Monthly({ rows, summary }) {
 
       {/* ── Row 3: Transaction Table ── */}
       <ChartShell title={`Transactions — ${formatMonthLabel(sel.month)}`} subtitle="All entries for selected month">
-        <TransactionRecords rows={selTxns} emptyText="No transactions found for this month." />
+        <TransactionRecords rows={selTxns} emptyText="No transactions found for this month." alwaysShowDetails className="transaction-records--compact" />
       </ChartShell>
 
     </div>

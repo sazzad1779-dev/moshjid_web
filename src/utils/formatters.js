@@ -12,7 +12,10 @@ export const formatMonthLabel = (monthKey) => {
 
 export const formatDate = (dateStr) => {
   if (!dateStr) return '-'
-  const d = new Date(dateStr)
+  const dateOnly = typeof dateStr === 'string' && /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr)
+  const d = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(dateStr)
   if (isNaN(d)) return dateStr
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit' })
 }

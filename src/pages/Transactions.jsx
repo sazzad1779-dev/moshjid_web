@@ -9,7 +9,7 @@ import TransactionFilters from '../components/TransactionFilters.jsx'
 import CategorySummary from '../components/CategorySummary.jsx'
 import Pagination from '../components/Pagination.jsx'
 import { formatTaka, formatDate } from '../utils/formatters.js'
-import { filterTransactions, computeSummary } from '../utils/computations.js'
+import { filterTransactions, computeSummary, getMonthDateRange } from '../utils/computations.js'
 import { COLORS } from '../constants.js'
 
 const PAGE_SIZE = 10
@@ -18,26 +18,31 @@ export default function Transactions({ rows, summary, categories }) {
   const [search, setSearch] = useState('')
   const [type, setType] = useState('all')
   const [category, setCategory] = useState('all')
+  const [month, setMonth] = useState('')
   const [dateStart, setDateStart] = useState('')
   const [dateEnd, setDateEnd] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
 
+  const monthRange = useMemo(() => getMonthDateRange(month), [month])
+  const effectiveDateStart = monthRange?.from || dateStart
+  const effectiveDateEnd = monthRange?.to || dateEnd
+
   const filtered = useMemo(() =>
-    filterTransactions(rows, { search, type, category, dateStart, dateEnd }),
-    [rows, search, type, category, dateStart, dateEnd])
+    filterTransactions(rows, { search, type, category, dateStart: effectiveDateStart, dateEnd: effectiveDateEnd }),
+    [rows, search, type, category, effectiveDateStart, effectiveDateEnd])
 
   // Default: when no date filter is set, show last 30 days in charts/stats
   const defaultDateStart = useMemo(() => {
-    if (dateStart || dateEnd) return ''
+    if (effectiveDateStart || effectiveDateEnd) return ''
     const d = new Date()
     d.setDate(d.getDate() - 30)
     return d.toISOString().split('T')[0]
-  }, [dateStart, dateEnd])
+  }, [effectiveDateStart, effectiveDateEnd])
 
-  const chartDateStart = dateStart || defaultDateStart
+  const chartDateStart = effectiveDateStart || defaultDateStart
   const chartFiltered = useMemo(() =>
-    filterTransactions(rows, { search, type, category, dateStart: chartDateStart, dateEnd }),
-    [rows, search, type, category, chartDateStart, dateEnd])
+    filterTransactions(rows, { search, type, category, dateStart: chartDateStart, dateEnd: effectiveDateEnd }),
+    [rows, search, type, category, chartDateStart, effectiveDateEnd])
 
   const paginated = useMemo(() =>
     filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
@@ -50,7 +55,7 @@ export default function Transactions({ rows, summary, categories }) {
   const hasDailyData = Array.isArray(dailyData) && dailyData.length > 0
 
   const handleClear = () => {
-    setSearch(''); setType('all'); setCategory('all'); setDateStart(''); setDateEnd(''); setCurrentPage(1)
+    setSearch(''); setType('all'); setCategory('all'); setMonth(''); setDateStart(''); setDateEnd(''); setCurrentPage(1)
   }
 
   return (
@@ -61,6 +66,7 @@ export default function Transactions({ rows, summary, categories }) {
           type={type} onTypeChange={v => { setType(v); setCurrentPage(1) }}
           category={category} onCategoryChange={v => { setCategory(v); setCurrentPage(1) }}
           categories={categories}
+          month={month} onMonthChange={v => { setMonth(v); setDateStart(''); setDateEnd(''); setCurrentPage(1) }}
           dateStart={dateStart} onDateStartChange={v => { setDateStart(v); setCurrentPage(1) }}
           dateEnd={dateEnd} onDateEndChange={v => { setDateEnd(v); setCurrentPage(1) }}
         />
@@ -106,7 +112,7 @@ export default function Transactions({ rows, summary, categories }) {
         </ChartShell>
       </div>
 
-      <CategorySummary rows={filtered} selectedType={type} dateStart={dateStart} dateEnd={dateEnd} />
+      <CategorySummary rows={filtered} selectedType={type} dateStart={effectiveDateStart} dateEnd={effectiveDateEnd} />
 
       <ChartShell title="Transaction Records" subtitle="Browse all transactions with pagination">
         <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -116,7 +122,7 @@ export default function Transactions({ rows, summary, categories }) {
           </button>
         </div>
 
-        <TransactionRecords rows={paginated} emptyText="No transactions match these filters." />
+        <TransactionRecords rows={paginated} emptyText="No transactions match these filters." alwaysShowDetails className="transaction-records--compact" />
 
         <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={setCurrentPage} />
       </ChartShell>

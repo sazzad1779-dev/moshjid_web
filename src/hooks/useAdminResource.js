@@ -4,7 +4,7 @@ import { getRequestErrorMessage, readJsonResponse } from '../utils/requestErrors
 
 const REQUEST_TIMEOUT_MS = 12000
 
-function fetchAdminResource(search) {
+export function fetchAdminResource(search) {
   return dedupeRequest(`/api/admin-data?${search}`, async () => {
     const response = await fetch(`/api/admin-data?${search}`, {
       credentials: 'include',

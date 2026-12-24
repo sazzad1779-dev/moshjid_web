@@ -552,8 +552,23 @@ async function getTransactions(pool, searchParams, resource) {
     params.push(id)
     where += ` AND t.id::text = $${params.length}`
   }
-  const pageSize = resource === 'overview' ? 5 : getIntegerParam(searchParams, 'pageSize', 10, 1, PAGE_SIZE_MAX)
-  const page = getIntegerParam(searchParams, 'page', 1, 1, 100000)
+  const idsParam = resource === 'transactions' ? searchParams.get('ids') : null
+  let requestedIds = null
+  if (idsParam !== null) {
+    const parsed = idsParam.split(',').map(value => value.trim())
+    if (!parsed.length || parsed.length > 50 || parsed.some(value => !value || value.length > 100)) {
+      throw new Error('Invalid transaction ids')
+    }
+    requestedIds = [...new Set(parsed)]
+    params.push(requestedIds)
+    where += ` AND t.id::text = ANY($${params.length}::text[])`
+  }
+  const pageSize = resource === 'overview'
+    ? 5
+    : requestedIds
+      ? requestedIds.length
+      : getIntegerParam(searchParams, 'pageSize', 10, 1, PAGE_SIZE_MAX)
+  const page = requestedIds ? 1 : getIntegerParam(searchParams, 'page', 1, 1, 100000)
   const offset = (page - 1) * pageSize
   const orderBy = searchParams.get('sort') === 'recently-added'
     ? 't.created_at DESC NULLS LAST, t.date DESC, t.id DESC'
