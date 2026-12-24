@@ -219,7 +219,7 @@ async function getTransactionInput(pool, body) {
 }
 
 async function getMemberInput(pool, body, includeId = false) {
-  const { id, fullName, phone, email = '', address, areaId, status, role = 'member', monthlyAmount } = body || {}
+  const { id, fullName, phone, email = '', address, areaId, areaName, status, role = 'member', monthlyAmount } = body || {}
   if (includeId && (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id))) {
     throw new Error('Invalid member id')
   }
@@ -229,13 +229,16 @@ async function getMemberInput(pool, body, includeId = false) {
     throw new Error('Invalid email')
   }
   if (typeof address !== 'string' || address.trim().length > 1000) throw new Error('Invalid address')
-  const parsedAreaId = areaId === '' || areaId === null || areaId === undefined ? null : areaId
-  if (parsedAreaId !== null && (typeof parsedAreaId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(parsedAreaId))) {
-    throw new Error('Invalid area')
-  }
-  if (parsedAreaId !== null) {
-    const areaResult = await pool.query('SELECT id FROM areas WHERE id = $1::uuid', [parsedAreaId])
-    if (!areaResult.rows[0]) throw new Error('Invalid area')
+  let parsedAreaId = null
+  let normalizedAreaName = null
+  if (areaName !== undefined) {
+    if (typeof areaName !== 'string' || areaName.trim().length > 200) throw new Error('Invalid area')
+    normalizedAreaName = areaName.trim()
+  } else {
+    parsedAreaId = areaId === '' || areaId === null || areaId === undefined ? null : areaId
+    if (parsedAreaId !== null && (typeof parsedAreaId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(parsedAreaId))) {
+      throw new Error('Invalid area')
+    }
   }
   const enums = await getEnumValues(pool, ['user_role', 'user_status'])
   if (role !== 'member' || !enums.user_role.includes(role)) throw new Error('Invalid member role')
@@ -245,6 +248,25 @@ async function getMemberInput(pool, body, includeId = false) {
     : Number(monthlyAmount)
   if (parsedMonthlyAmount !== null && (!Number.isFinite(parsedMonthlyAmount) || parsedMonthlyAmount < 0 || parsedMonthlyAmount > 9999999999.99)) {
     throw new Error('Invalid monthly amount')
+  }
+  if (normalizedAreaName) {
+    await pool.query('SELECT pg_advisory_xact_lock(hashtext(lower($1)))', [normalizedAreaName])
+    const existingArea = await pool.query(
+      'SELECT id FROM areas WHERE lower(btrim(name)) = lower($1) ORDER BY created_at, id LIMIT 1',
+      [normalizedAreaName]
+    )
+    if (existingArea.rows[0]) {
+      parsedAreaId = existingArea.rows[0].id
+    } else {
+      const insertedArea = await pool.query(
+        'INSERT INTO areas (name) VALUES ($1) RETURNING id',
+        [normalizedAreaName]
+      )
+      parsedAreaId = insertedArea.rows[0].id
+    }
+  } else if (parsedAreaId !== null) {
+    const areaResult = await pool.query('SELECT id FROM areas WHERE id = $1::uuid', [parsedAreaId])
+    if (!areaResult.rows[0]) throw new Error('Invalid area')
   }
 
   return {
@@ -261,17 +283,26 @@ async function getMemberInput(pool, body, includeId = false) {
 }
 
 async function createMember(pool, body) {
-  const member = await getMemberInput(pool, body)
-  await pool.query(
-    `INSERT INTO profiles (id, full_name, phone, email, role, status, area_id, address, monthly_amount)
-     VALUES ($1::uuid, $2, $3, $4, $5::user_role, $6::user_status, $7::uuid, $8, $9::numeric)`,
-    [crypto.randomUUID(), member.fullName, member.phone, member.email, member.role, member.status, member.areaId, member.address, member.monthlyAmount]
-  )
-  return true
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const member = await getMemberInput(client, body)
+    await client.query(
+      `INSERT INTO profiles (id, full_name, phone, email, role, status, area_id, address, monthly_amount)
+       VALUES ($1::uuid, $2, $3, $4, $5::user_role, $6::user_status, $7::uuid, $8, $9::numeric)`,
+      [crypto.randomUUID(), member.fullName, member.phone, member.email, member.role, member.status, member.areaId, member.address, member.monthlyAmount]
+    )
+    await client.query('COMMIT')
+    return true
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
 }
 
 async function updateMember(pool, body) {
-  const member = await getMemberInput(pool, body, true)
   const { paymentTransactionId } = body
   if (paymentTransactionId !== undefined && (
     typeof paymentTransactionId !== 'string' || !paymentTransactionId || paymentTransactionId.length > 100
@@ -282,6 +313,7 @@ async function updateMember(pool, body) {
   let transactionIds = []
   try {
     await client.query('BEGIN')
+    const member = await getMemberInput(client, body, true)
     const result = await client.query(
       `UPDATE profiles
           SET full_name = $1,
@@ -361,6 +393,74 @@ async function softDeleteMember(pool, body) {
     `UPDATE profiles
         SET is_deleted = true, updated_at = NOW()
       WHERE id = $1::uuid AND role::text = 'member' AND is_deleted = false
+      RETURNING id`,
+    [id]
+  )
+  return Boolean(result.rows[0])
+}
+
+async function getCategories(pool) {
+  const result = await pool.query(
+    `SELECT id::text AS id, name, type::text AS type, is_active AS "isActive"
+       FROM transaction_categories
+      ORDER BY type, name, id`
+  )
+  return { rows: result.rows }
+}
+
+async function getCategoryInput(pool, body, includeId = false) {
+  const { id, name, type, isActive = true } = body || {}
+  if (includeId && (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id))) {
+    throw new Error('Invalid category')
+  }
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) throw new Error('Invalid category name')
+  const types = await getEnumValues(pool, ['transaction_type'])
+  if (typeof type !== 'string' || !types.transaction_type.includes(type)) throw new Error('Invalid category type')
+  if (typeof isActive !== 'boolean') throw new Error('Invalid category status')
+
+  const duplicate = await pool.query(
+    `SELECT id FROM transaction_categories
+      WHERE lower(btrim(name)) = lower($1) AND type::text = $2
+        AND ($3::uuid IS NULL OR id <> $3::uuid)
+      LIMIT 1`,
+    [name.trim(), type, includeId ? id : null]
+  )
+  if (duplicate.rows[0]) throw new Error('Invalid category name')
+  return { id, name: name.trim(), type, isActive }
+}
+
+async function createCategory(pool, body) {
+  const category = await getCategoryInput(pool, body)
+  const result = await pool.query(
+    `INSERT INTO transaction_categories (name, type, is_active)
+     VALUES ($1, $2::transaction_type, $3)
+     RETURNING id::text AS id`,
+    [category.name, category.type, category.isActive]
+  )
+  return Boolean(result.rows[0])
+}
+
+async function updateCategory(pool, body) {
+  const category = await getCategoryInput(pool, body, true)
+  const result = await pool.query(
+    `UPDATE transaction_categories
+        SET name = $1, type = $2::transaction_type, is_active = $3
+      WHERE id = $4::uuid
+      RETURNING id`,
+    [category.name, category.type, category.isActive, category.id]
+  )
+  return Boolean(result.rows[0])
+}
+
+async function archiveCategory(pool, body) {
+  const id = body?.id
+  if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) {
+    throw new Error('Invalid category')
+  }
+  const result = await pool.query(
+    `UPDATE transaction_categories
+        SET is_active = false
+      WHERE id = $1::uuid AND is_active = true
       RETURNING id`,
     [id]
   )
@@ -1249,10 +1349,11 @@ export default async function handler(req, res) {
   const resource = searchParams.get('resource')
   if (req.method !== 'GET') {
     const isMemberMutation = resource === 'members' && ['POST', 'PATCH', 'DELETE'].includes(req.method)
+    const isCategoryMutation = resource === 'categories' && ['POST', 'PATCH', 'DELETE'].includes(req.method)
     const isTransactionMutation = resource === 'transactions' && ['PATCH', 'DELETE'].includes(req.method)
     const isDuesRefresh = resource === 'dues-refresh' && req.method === 'POST'
     const isBackupSettingsMutation = resource === 'backup-settings' && req.method === 'PATCH'
-    if (!isMemberMutation && !isTransactionMutation && !isDuesRefresh && !isBackupSettingsMutation) {
+    if (!isMemberMutation && !isCategoryMutation && !isTransactionMutation && !isDuesRefresh && !isBackupSettingsMutation) {
       res.status(405).json({ error: 'Method not allowed for this resource' })
       return
     }
@@ -1281,11 +1382,17 @@ export default async function handler(req, res) {
           : req.method === 'PATCH'
             ? await updateMember(pool, req.body)
             : await softDeleteMember(pool, req.body)
-        : req.method === 'PATCH'
-          ? await updateTransaction(pool, req.body)
-          : await deleteTransaction(pool, req.body)
+        : isCategoryMutation
+          ? req.method === 'POST'
+            ? await createCategory(pool, req.body)
+            : req.method === 'PATCH'
+              ? await updateCategory(pool, req.body)
+              : await archiveCategory(pool, req.body)
+          : req.method === 'PATCH'
+            ? await updateTransaction(pool, req.body)
+            : await deleteTransaction(pool, req.body)
       if (!changed) {
-        res.status(404).json({ error: isMemberMutation ? 'Member not found.' : 'Transaction not found.' })
+        res.status(404).json({ error: isMemberMutation ? 'Member not found.' : isCategoryMutation ? 'Category not found.' : 'Transaction not found.' })
         return
       }
       res.setHeader('Cache-Control', 'no-store')
@@ -1303,21 +1410,35 @@ export default async function handler(req, res) {
         res.status(500).json({ error: 'The database is missing a required member or monthly-dues schema update. Run schema.sql in the Supabase SQL Editor.' })
         return
       }
+      if (isMemberMutation && error?.code === '42P01') {
+        res.status(503).json({ error: 'The member area directory is missing. Apply migrations/005_member_areas.sql and try again.' })
+        return
+      }
+      if (isCategoryMutation && error?.code === '42P01') {
+        res.status(503).json({ error: 'Transaction categories are not available. Apply the database schema and try again.' })
+        return
+      }
+      if (isCategoryMutation && error?.code === '23505') {
+        res.status(400).json({ error: 'Invalid category name' })
+        return
+      }
       console.error('Admin data mutation error:', error)
       res.status(500).json({
         error: isMemberMutation
           ? 'Failed to save member.'
-          : isBackupSettingsMutation
-            ? 'Failed to save backup settings.'
-            : isDuesRefresh
-              ? 'Failed to refresh monthly dues from transactions.'
-              : 'Failed to update transaction.',
+          : isCategoryMutation
+            ? 'Failed to save category.'
+            : isBackupSettingsMutation
+              ? 'Failed to save backup settings.'
+              : isDuesRefresh
+                ? 'Failed to refresh monthly dues from transactions.'
+                : 'Failed to update transaction.',
       })
     }
     return
   }
 
-  if (!['overview', 'transactions', 'members', 'dues', 'due-detail', 'dues-matrix', 'backup-settings'].includes(resource)) {
+  if (!['overview', 'transactions', 'members', 'categories', 'dues', 'due-detail', 'dues-matrix', 'backup-settings'].includes(resource)) {
     res.status(400).json({ error: 'Invalid resource' })
     return
   }
@@ -1340,11 +1461,13 @@ export default async function handler(req, res) {
         ? await getTransactions(pool, searchParams, resource)
         : resource === 'members'
           ? await getMembers(pool, searchParams)
-          : resource === 'due-detail'
-            ? await getDueDetail(pool, searchParams.get('id'))
-            : resource === 'dues-matrix'
-              ? await getDuesMatrix(pool, searchParams)
-              : await getDues(pool, searchParams)
+          : resource === 'categories'
+            ? await getCategories(pool)
+            : resource === 'due-detail'
+              ? await getDueDetail(pool, searchParams.get('id'))
+              : resource === 'dues-matrix'
+                ? await getDuesMatrix(pool, searchParams)
+                : await getDues(pool, searchParams)
 
     res.setHeader('Cache-Control', 'no-store')
     res.status(200).json(data)

@@ -1,12 +1,13 @@
 import React, { useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeftRight, CalendarDays, DatabaseBackup, LayoutDashboard, LogOut, Settings, Users,
+  ArrowLeftRight, CalendarDays, DatabaseBackup, LayoutDashboard, LogOut, Settings, Tags, Users,
 } from 'lucide-react'
 import AdminOverview from './admin/AdminOverview.jsx'
 import AdminMemberHistory from './admin/AdminMemberHistory.jsx'
 import AdminMembers from './admin/AdminMembers.jsx'
 import AdminTransactions from './admin/AdminTransactions.jsx'
+import AdminCategories from './admin/AdminCategories.jsx'
 import AdminDonations from './admin/AdminDonations.jsx'
 import AdminBackups from './admin/AdminBackups.jsx'
 import AdminSettings from './admin/AdminSettings.jsx'
@@ -16,6 +17,7 @@ import './AdminWorkspace.css'
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'members', label: 'Members', icon: Users },
+  { id: 'categories', label: 'Categories', icon: Tags },
   { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
   { id: 'donations', label: 'Monthly dues', icon: CalendarDays },
   { id: 'backups', label: 'Backups', icon: DatabaseBackup },
@@ -50,6 +52,7 @@ export default function AdminWorkspace({ onLogout, transactionForm }) {
             <Route path="overview" element={<AdminOverview onNavigate={id => navigate(`/admin/${id}`)} />} />
             <Route path="members" element={<AdminMembers />} />
             <Route path="members/:memberId" element={<AdminMemberHistory />} />
+            <Route path="categories" element={<AdminCategories />} />
             <Route path="transactions" element={<AdminTransactions transactionForm={transactionForm} />} />
             <Route path="donations" element={<AdminDonations />} />
             <Route path="backups" element={<AdminBackups />} />

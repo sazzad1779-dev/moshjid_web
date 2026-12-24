@@ -23,6 +23,12 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE TYPE due_status AS ENUM ('unpaid', 'partial', 'paid', 'waived');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
+CREATE TABLE IF NOT EXISTS areas (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT NOW()
+);
+
 -- ── Profiles (members, collectors, admins) ─────────────────
 CREATE TABLE IF NOT EXISTS profiles (
   id           uuid PRIMARY KEY,
@@ -32,7 +38,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   email        text,
   role         user_role    NOT NULL DEFAULT 'member',
   status       user_status  NOT NULL DEFAULT 'active',
-  area_id      uuid,
+  area_id      uuid REFERENCES areas (id),
   collector_id uuid,
   address      text,
   avatar_url   text,

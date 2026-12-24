@@ -15,7 +15,7 @@ const EMPTY_MEMBER = {
   phone: '',
   email: '',
   address: '',
-  areaId: '',
+  areaName: '',
   role: 'member',
   status: '',
   monthlyAmount: '',
@@ -42,9 +42,6 @@ export default function AdminMembers() {
   const selectedStatus = userStatuses.includes(memberForm.status) ? memberForm.status : userStatuses[0] || ''
   const canSaveMember = metadataStatus === 'ready' && memberRoles.length > 0 && userStatuses.length > 0
   const areas = metadata?.areas || []
-  const areaOptions = editing && memberForm.areaId && !areas.some(area => area.id === memberForm.areaId)
-    ? [...areas, { id: memberForm.areaId, name: editing.area || 'Current area' }]
-    : areas
 
   useEffect(() => setPage(current => Math.min(current, pageCount)), [pageCount])
 
@@ -75,7 +72,7 @@ export default function AdminMembers() {
       phone: member.phone || '',
       email: member.email || '',
       address: member.address || '',
-      areaId: member.areaId || '',
+      areaName: member.area || '',
       role: member.role || 'member',
       status: member.status || 'active',
       monthlyAmount: member.monthlyAmount === null ? '' : String(member.monthlyAmount ?? ''),
@@ -198,13 +195,13 @@ export default function AdminMembers() {
                 <label>Email (optional)<input type="email" maxLength={254} value={memberForm.email} onChange={event => updateForm('email', event.target.value)} /></label>
                 <label>Status<select required disabled={metadataStatus !== 'ready'} value={selectedStatus} onChange={event => updateForm('status', event.target.value)}>{userStatuses.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
                 <label>Monthly amount (optional)<input type="number" min="0" max="9999999999.99" step="0.01" value={memberForm.monthlyAmount} onChange={event => updateForm('monthlyAmount', event.target.value)} /></label>
-                <label>Area<select disabled={metadataStatus !== 'ready'} value={memberForm.areaId} onChange={event => updateForm('areaId', event.target.value)}><option value="">— Select area —</option>{areaOptions.map(area => <option key={area.id} value={area.id}>{area.name}</option>)}</select></label>
+                <label>Area<input list="member-area-options" maxLength={200} placeholder="Type or select an area" value={memberForm.areaName} onChange={event => updateForm('areaName', event.target.value)} /><datalist id="member-area-options">{areas.map(area => <option key={area.id} value={area.name} />)}</datalist></label>
                 <label className="admin-form--member-address">Address<textarea rows={2} maxLength={1000} value={memberForm.address} onChange={event => updateForm('address', event.target.value)} /></label>
                 {editing && <label>Joined date<input type="date" readOnly value={editing.joinedAt || ''} /></label>}
               </div>
               {metadataStatus === 'loading' && <div className="admin-data-status" role="status">Loading form choices…</div>}
               {metadataStatus === 'error' && <div className="admin-data-status admin-data-status--error" role="alert">We couldn’t load the choices for this form. {metadataError}</div>}
-              {metadata?.areasError && <div className="admin-data-status admin-data-status--error" role="alert">Areas are currently unavailable. You can still enter a street address.</div>}
+              {metadata?.areasError && <div className="admin-data-status admin-data-status--error" role="alert">Existing area suggestions are unavailable. You can still type an area name.</div>}
               {metadataStatus === 'ready' && (!memberRoles.length || !userStatuses.length) && <div className="admin-data-status admin-data-status--error" role="alert">Member setup is incomplete. Ask the site administrator to check the member roles and statuses.</div>}
               {mutationError && <div className="admin-data-status admin-data-status--error" role="alert">{mutationError}</div>}
               <div className="admin-dialog-actions">

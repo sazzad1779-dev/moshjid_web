@@ -80,6 +80,9 @@ Browser (React/Vite)
    to add the `settings.backup_settings` column, then enter the Google Drive folder ID or
    link in **Admin → Backups** (see [Database backups](#database-backups-google-drive)).
 
+   For typed member areas, apply [`migrations/005_member_areas.sql`](migrations/005_member_areas.sql)
+   to create the shared area list used by **Admin → Members**.
+
 3. In the Supabase dashboard, open **Connect** and copy the **Transaction pooler**
    connection string (port `6543`) for `DATABASE_URL`.
 

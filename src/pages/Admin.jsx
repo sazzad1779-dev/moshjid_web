@@ -30,7 +30,7 @@ function TransactionForm({ enteredBy, onSaved }) {
   const [memberSearchStatus, setMemberSearchStatus] = useState('idle')
   const [memberSearchError, setMemberSearchError] = useState('')
   const [newMemberPrompt, setNewMemberPrompt] = useState(null)
-  const [memberDetailForm, setMemberDetailForm] = useState({ phone: '', email: '', address: '', areaId: '', monthlyAmount: '', status: '' })
+  const [memberDetailForm, setMemberDetailForm] = useState({ phone: '', email: '', address: '', areaName: '', monthlyAmount: '', status: '' })
   const [memberDetailStatus, setMemberDetailStatus] = useState('idle')
   const [memberDetailError, setMemberDetailError] = useState('')
   const { data: metadata, status: metadataStatus, error: metadataError } = useMetadata()
@@ -126,7 +126,7 @@ function TransactionForm({ enteredBy, onSaved }) {
           name: (form.donorName || '').trim(),
           paymentTransactionId: form.dueMonths.length > 1 ? String(data.id) : undefined,
         })
-        setMemberDetailForm({ phone: '', email: '', address: '', areaId: '', monthlyAmount: '', status: userStatuses[0] || 'active' })
+        setMemberDetailForm({ phone: '', email: '', address: '', areaName: '', monthlyAmount: '', status: userStatuses[0] || 'active' })
       } else {
         onSaved?.()
         setTimeout(() => setStatus(null), 3000)
@@ -153,7 +153,7 @@ function TransactionForm({ enteredBy, onSaved }) {
           phone: memberDetailForm.phone,
           email: memberDetailForm.email,
           address: memberDetailForm.address,
-          areaId: memberDetailForm.areaId,
+          areaName: memberDetailForm.areaName,
           status: selectedMemberStatus,
           ...(memberDetailForm.monthlyAmount !== '' && {
             monthlyAmount: memberDetailForm.monthlyAmount,
@@ -400,10 +400,8 @@ function TransactionForm({ enteredBy, onSaved }) {
               </div>
               <div>
                 <label style={lbl}>Area</label>
-                <select disabled={metadataStatus !== 'ready'} value={memberDetailForm.areaId} onChange={e => setMemberDetailForm(f => ({ ...f, areaId: e.target.value }))} {...inp()}>
-                  <option value="">— Select area —</option>
-                  {areas.map(area => <option key={area.id} value={area.id}>{area.name}</option>)}
-                </select>
+                <input list="new-member-area-options" maxLength={200} placeholder="Type or select an area" value={memberDetailForm.areaName} onChange={e => setMemberDetailForm(f => ({ ...f, areaName: e.target.value }))} {...inp()} />
+                <datalist id="new-member-area-options">{areas.map(area => <option key={area.id} value={area.name} />)}</datalist>
               </div>
               <div>
                 <label htmlFor="new-member-monthly-amount" style={lbl}>Monthly amount (Taka, optional)</label>
