@@ -19,6 +19,9 @@ collector-wise reporting.
 - **Admin area** (`Admin` tab): PIN login via JWT-signed HttpOnly cookie
   - **Admin role** — sees all collectors, income/expense per person, quick links, notes
   - **Collector role** — sees only their own collection summary
+- **Scheduled database backups** — daily cron dumps the database to gzipped SQL in
+  Google Drive, keeping the newest backups (minimum 2); configure retention and the Drive
+  folder in Admin → Backups
 
 ## Architecture
 
@@ -28,6 +31,7 @@ Browser (React/Vite)
    ├─ /api/transactions   → GET  all transactions (public, CDN-cached 60s)
    ├─ /api/auth           → POST login / logout / verify (PIN → JWT cookie)
    ├─ /api/collectors     → GET  per-collector summary (auth required)
+   ├─ /api/backup         → GET/POST database backup to Google Drive (cron/admin)
    └─ /api/admin-data     → GET  paginated admin data (admin session required)
           │
           └─ PostgreSQL (Supabase)  ← transactions, profiles, monthly_dues, categories
@@ -72,6 +76,10 @@ Browser (React/Vite)
    `settings.prayer_times` column. After migration, confirm all six times in
    **Admin → Settings** and select **Publish prayer times**.
 
+   For database backups, apply [`migrations/004_backup_settings.sql`](migrations/004_backup_settings.sql)
+   to add the `settings.backup_settings` column, then enter the Google Drive folder ID or
+   link in **Admin → Backups** (see [Database backups](#database-backups-google-drive)).
+
 3. In the Supabase dashboard, open **Connect** and copy the **Transaction pooler**
    connection string (port `6543`) for `DATABASE_URL`.
 
@@ -108,13 +116,23 @@ See [`.env.example`](.env.example) for a template.
 | `ADMIN_SECRET` | ✅* | API / server | Secret for signing session JWTs (use a long random string) |
 | `ADMIN_PINS` | | API / server | Comma-separated PINs with **admin** access (default `1234`) |
 | `COLLECTOR_PINS` | | API / server | Comma-separated PINs with **collector** access (default `5678`) |
+| `GOOGLE_DRIVE_FOLDER_ID` | Backups | API / CLI | Fallback Google Drive folder ID or folder link; Admin → Backups overrides |
+| `GOOGLE_DRIVE_CLIENT_ID` | Backups | API / CLI | OAuth 2.0 client ID (used with client secret and refresh token) |
+| `GOOGLE_DRIVE_CLIENT_SECRET` | Backups | API / CLI | OAuth 2.0 client secret |
+| `GOOGLE_DRIVE_REFRESH_TOKEN` | Backups | API / CLI | OAuth 2.0 refresh token with Google Drive access |
+| `GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL` | Backups | API / CLI | Service account email (alternative to OAuth for Workspace Shared Drives) |
+| `GOOGLE_DRIVE_PRIVATE_KEY` | Backups | API / CLI | Service account PEM private key (`\n` escapes supported) |
+| `BACKUP_RETENTION_COUNT` | | API / CLI | Fallback backups kept (default `7`, minimum `2`); Admin → Backups overrides |
+| `CRON_SECRET` | Backups | API | Bearer token for Vercel Cron calls to `/api/backup`; admin sessions can also run `POST` from Admin → Backups |
 | `VITE_INCOME_FORM_URL` | | Frontend | Link shown on the Admin page |
 | `VITE_ADMIN_CONTACT_EMAIL` | | Frontend | Contact email shown on the Admin page |
 
 \* A default fallback secret exists, but **set `ADMIN_SECRET` in any deployed environment**.
 
-> **Security:** keep `DATABASE_URL` and `ADMIN_SECRET` server-side only. Never prefix
-> them with `VITE_` (that would expose them to the browser).
+> **Security:** keep `DATABASE_URL`, `ADMIN_SECRET`, `CRON_SECRET`, and Google Drive
+> credentials server-side only. Never prefix them with `VITE_` (that would expose them to
+> the browser). Google Drive credentials are read from environment variables and are never
+> stored in the database or returned to the admin UI.
 
 ## 3. Deploy to Vercel
 
@@ -124,6 +142,8 @@ See [`.env.example`](.env.example) for a template.
    - `DATABASE_URL` — your Supabase **Transaction pooler** connection string (port `6543`)
    - `ADMIN_SECRET` — a long random string (e.g. `openssl rand -base64 32`)
    - `ADMIN_PINS` / `COLLECTOR_PINS` — the PINs you want
+   - `GOOGLE_DRIVE_*`, plus `CRON_SECRET` — for scheduled backups (see [Database backups](#database-backups-google-drive))
+   - Run [`migrations/004_backup_settings.sql`](migrations/004_backup_settings.sql) in Supabase to enable Admin → Backups settings
    - (optional) `VITE_INCOME_FORM_URL`, `VITE_ADMIN_CONTACT_EMAIL`
 4. **Deploy.**
 
@@ -135,6 +155,60 @@ output is served as static files.
 The required version is pinned to `20.x` via `engines` in `package.json`. To change it,
 edit that field (see [Vercel docs on Node.js versions](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions)).
 Note Vercel is **deprecating Node.js 20 on Oct 1, 2026** — plan to move to `22.x` or `24.x`.
+
+## Database backups (Google Drive)
+
+Backups run daily through the Vercel Cron entry in [`vercel.json`](vercel.json) at
+`20:00 UTC` (02:00 Asia/Dhaka), calling `/api/backup`. Vercel Cron sends
+`Authorization: Bearer <CRON_SECRET>` when `CRON_SECRET` is set in the project environment.
+Each run writes a gzipped SQL dump named `db-backup-<UTC timestamp>.sql.gz`. The dump
+includes public-schema types, sequences, tables, rows, constraints, indexes, functions,
+triggers, RLS settings, and policies. It uploads to the Google Drive folder configured in
+**Admin → Backups** and keeps the newest backups (minimum 2).
+
+### 1. Apply the settings migration
+
+Run [`migrations/004_backup_settings.sql`](migrations/004_backup_settings.sql) in the
+Supabase SQL Editor. It adds `settings.backup_settings`, which stores the retention count
+and Google Drive folder ID. Google Drive credentials stay in environment variables.
+
+### 2. Configure Google Drive
+
+Choose one authentication method and set the variables in `.env` and Vercel:
+
+- **Option A — OAuth 2.0 refresh token (recommended for personal Gmail / My Drive):**
+  create an OAuth client, authorize it with Google Drive access, then set
+  `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, and `GOOGLE_DRIVE_REFRESH_TOKEN`.
+- **Option B — Service account (Google Workspace Shared Drives):** create a service
+  account, share the target Shared Drive folder with its email as Editor, then set
+  `GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL` and `GOOGLE_DRIVE_PRIVATE_KEY` (use `\n` escapes for
+  newlines). Service accounts have no personal Drive storage quota, so use a Shared Drive
+  or OAuth for My Drive.
+
+Also set `GOOGLE_DRIVE_FOLDER_ID` or enter the folder ID/link in **Admin → Backups**. The
+folder is the only place the backup app reads, writes, and deletes files.
+
+### 3. Choose settings and trigger a backup
+
+1. Set `CRON_SECRET` (`openssl rand -base64 32`) in `.env` and Vercel so Vercel Cron can
+   authenticate.
+2. After deploying, open **Admin → Backups** to set the retention count (minimum `2`) and
+   Google Drive folder ID/link. The same page shows which environment variables are
+   missing and can run a backup immediately.
+3. You can also trigger a backup manually or wait for the cron:
+   - `npm run backup` (uses local `.env` and saved admin settings; also works from an
+     external cron/CI)
+   - `curl -H "Authorization: Bearer $CRON_SECRET" https://<your-app>/api/backup`
+
+Retention keeps the newest backups in the Google Drive folder and never deletes below two
+backup files. The backup endpoint requires `maxDuration` configured in `vercel.json`; for a
+large database, run `npm run backup` from a machine with a longer timeout instead. To
+restore, download the backup from Google Drive, create a fresh PostgreSQL/Supabase
+database, and run the dump:
+
+```bash
+gunzip -c db-backup-<UTC timestamp>.sql.gz | psql "$RESTORE_DATABASE_URL" -v ON_ERROR_STOP=1
+```
 
 ## API reference
 
@@ -204,6 +278,25 @@ admin transaction `PATCH` and `DELETE` requests update transactions and synchron
 their associated Imam Hadya dues. The dues refresh endpoint only handles unlinked
 transactions; it does not delete transactions.
 
+### `GET|POST /api/backup` — `Authorization: Bearer $CRON_SECRET` or admin session
+
+Runs a synchronous database backup to the Google Drive folder saved in **Admin → Backups**.
+`GET` is used by Vercel Cron and requires the Bearer token. `POST` accepts the Bearer token
+or an admin/super-admin session cookie (used by the Admin → Backups **Run backup now**
+button). A successful response includes `ok`, `folderId`, `fileId`, `key`, `filename`,
+`createdAt`, `sizeBytes`, `uncompressedBytes`, `tableCount`, `rowCount`, `tables`,
+`retentionCount`, and `deletedKeys`. Missing `CRON_SECRET` with no admin session returns
+`503`, a wrong token returns `401`, a collector session returns `403`, and other failures
+return `500` with `{ "ok": false, "error": "..." }`.
+
+### `GET|PATCH /api/admin-data?resource=backup-settings` — admin session
+
+Reads or updates the Google Drive backup settings stored in `settings.backup_settings`
+(`retentionCount`, `googleDriveFolderId`). The response also lists `googleDrive` readiness
+(configured/missing environment variable names, auth method, never credentials) and the
+cron `schedule`. `PATCH` requires the settings schema from
+[`migrations/004_backup_settings.sql`](migrations/004_backup_settings.sql).
+
 ## Project structure
 
 ```
@@ -213,7 +306,11 @@ api/             Vercel serverless functions (also served locally by server.js)
   admin-data.js  Paginated admin data (auth)
   transactions.js  Public transactions list
   collectors.js  Per-collector summary (auth)
-scripts/         (empty — reserved for data tools)
+  backup.js      Scheduled/manual database backup endpoint (cron or admin)
+  _backup.js     Backup orchestration, settings, and retention
+  _google-drive.js Google Drive storage client
+  _sql-dump.js   PostgreSQL schema/data SQL dump generator
+scripts/         Data tools (legacy XLSX import, manual DB backup)
 src/             React frontend
   pages/         Home, Dashboard, Monthly, Transactions, Admin
   components/    Charts, tables, filters, pagination, login UI

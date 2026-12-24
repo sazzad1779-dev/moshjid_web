@@ -1,4 +1,15 @@
 {
+  "crons": [
+    {
+      "path": "/api/backup",
+      "schedule": "0 20 * * *"
+    }
+  ],
+  "functions": {
+    "api/backup.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]

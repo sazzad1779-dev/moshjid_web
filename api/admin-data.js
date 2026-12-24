@@ -4,6 +4,13 @@ import { getEnumValues } from './_enum-values.js'
 import { applyCors, verifySession } from './_security.js'
 import { parseAdvanceThrough, recalculateMonthlyDues, syncMonthlyDueForTransaction } from './_monthly-dues.js'
 import { resolveMemberProfile } from './_members.js'
+import {
+  BACKUP_SETTINGS_SCHEMA_MESSAGE,
+  buildBackupSettingsResponse,
+  isBackupSettingsSchemaError,
+  loadBackupSettings,
+  saveBackupSettings,
+} from './_backup.js'
 
 const PAGE_SIZE_MAX = 50
 
@@ -1229,7 +1236,8 @@ export default async function handler(req, res) {
     const isMemberMutation = resource === 'members' && ['POST', 'PATCH', 'DELETE'].includes(req.method)
     const isTransactionMutation = resource === 'transactions' && ['PATCH', 'DELETE'].includes(req.method)
     const isDuesRefresh = resource === 'dues-refresh' && req.method === 'POST'
-    if (!isMemberMutation && !isTransactionMutation && !isDuesRefresh) {
+    const isBackupSettingsMutation = resource === 'backup-settings' && req.method === 'PATCH'
+    if (!isMemberMutation && !isTransactionMutation && !isDuesRefresh && !isBackupSettingsMutation) {
       res.status(405).json({ error: 'Method not allowed for this resource' })
       return
     }
@@ -1240,6 +1248,12 @@ export default async function handler(req, res) {
 
     try {
       const pool = getPool()
+      if (isBackupSettingsMutation) {
+        const data = await saveBackupSettings(pool, req.body)
+        res.setHeader('Cache-Control', 'no-store')
+        res.status(200).json(data)
+        return
+      }
       if (isDuesRefresh) {
         const result = await refreshMonthlyDues(pool)
         res.setHeader('Cache-Control', 'no-store')
@@ -1266,6 +1280,10 @@ export default async function handler(req, res) {
         res.status(400).json({ error: error.message })
         return
       }
+      if (isBackupSettingsMutation && isBackupSettingsSchemaError(error)) {
+        res.status(503).json({ error: BACKUP_SETTINGS_SCHEMA_MESSAGE })
+        return
+      }
       if (isMemberMutation && (error?.code === '42P10' || error?.code === '42703')) {
         res.status(500).json({ error: 'The database is missing a required member or monthly-dues schema update. Run schema.sql in the Supabase SQL Editor.' })
         return
@@ -1274,15 +1292,17 @@ export default async function handler(req, res) {
       res.status(500).json({
         error: isMemberMutation
           ? 'Failed to save member.'
-          : isDuesRefresh
-            ? 'Failed to refresh monthly dues from transactions.'
-            : 'Failed to update transaction.',
+          : isBackupSettingsMutation
+            ? 'Failed to save backup settings.'
+            : isDuesRefresh
+              ? 'Failed to refresh monthly dues from transactions.'
+              : 'Failed to update transaction.',
       })
     }
     return
   }
 
-  if (!['overview', 'transactions', 'members', 'dues', 'due-detail', 'dues-matrix'].includes(resource)) {
+  if (!['overview', 'transactions', 'members', 'dues', 'due-detail', 'dues-matrix', 'backup-settings'].includes(resource)) {
     res.status(400).json({ error: 'Invalid resource' })
     return
   }
@@ -1293,6 +1313,12 @@ export default async function handler(req, res) {
 
   try {
     const pool = getPool()
+    if (resource === 'backup-settings') {
+      const { settings, schemaReady } = await loadBackupSettings(pool)
+      res.setHeader('Cache-Control', 'no-store')
+      res.status(200).json(buildBackupSettingsResponse({ stored: settings, schemaReady }))
+      return
+    }
     const data = resource === 'overview'
       ? await getOverview(pool, searchParams)
       : resource === 'transactions'

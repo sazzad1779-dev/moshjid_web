@@ -160,6 +160,7 @@ CREATE TABLE IF NOT EXISTS settings (
   contact_phone           text,
   contact_email           text,
   prayer_times            jsonb,
+  backup_settings         jsonb,
   updated_at              timestamptz NOT NULL DEFAULT NOW()
 );
 

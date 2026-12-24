@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 ALTER TABLE settings ADD COLUMN IF NOT EXISTS prayer_times jsonb;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS backup_settings jsonb;
 
 -- ── Audit logs ────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS audit_logs (

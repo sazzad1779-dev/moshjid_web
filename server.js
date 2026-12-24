@@ -18,6 +18,7 @@ const handlers = {
   'dues-preview':     (await import('./api/dues-preview.js')).default,
   'member-search':  (await import('./api/member-search.js')).default,
   'options':          (await import('./api/options.js')).default,
+  'backup':           (await import('./api/backup.js')).default,
 }
 
 for (const [name, handler] of Object.entries(handlers)) {

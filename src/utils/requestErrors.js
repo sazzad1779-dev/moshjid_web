@@ -28,6 +28,10 @@ const validationMessages = new Map(Object.entries({
   'Invalid member. Select an existing member or enter a new member name.': 'Select an existing member or enter a new member name.',
   'Invalid month selection: select a member for a confirmed Imam Hadya income payment': 'To assign months, link the payment to a member and choose Imam Hadya as the income category.',
   'Invalid payment transaction for this member': 'This payment could not be found for the member. Reopen the member profile and check their payment history.',
+  'Invalid backup settings': 'Backup settings could not be saved. Check the form and try again.',
+  'Invalid backup retention count': 'Keep at least 2 backups. Enter a whole number of 2 or more.',
+  'Invalid Google Drive folder ID': 'Enter a valid Google Drive folder ID or folder link.',
+  'Apply migrations/004_backup_settings.sql in Supabase to save backup settings.': 'Backup settings need a database update. Apply migrations/004_backup_settings.sql in Supabase, then try again.',
 }))
 
 const defaultFailure = 'Something went wrong. Try again. If the problem continues, contact the site administrator.'
@@ -48,6 +52,8 @@ export async function readJsonResponse(response, failure = defaultFailure) {
       throw new Error('Your account does not have permission for this action. Contact an administrator if you need access.')
     case 404:
       throw new Error('This record or page could not be found. Refresh the page before trying again.')
+    case 503:
+      throw new Error(validationMessages.get(data?.error) || failure)
     case 429: {
       const delay = typeof data?.error === 'string'
         ? data.error.match(/^Too many attempts\. Try again in (\d+)s\.$/)?.[1]
