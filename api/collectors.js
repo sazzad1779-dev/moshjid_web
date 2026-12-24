@@ -77,6 +77,13 @@ export default async function handler(req, res) {
       })
     })
 
+    if (session.role === 'collector') {
+      const name = String(session.name || 'Collector')
+      if (!byCollector[name]) {
+        byCollector[name] = { name, income: 0, expense: 0, count: 0, transactions: [] }
+      }
+    }
+
     const collectors = Object.values(byCollector).sort((a, b) => b.income - a.income)
 
     res.setHeader('Cache-Control', 'no-store')

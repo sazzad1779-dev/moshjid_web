@@ -495,10 +495,10 @@ function CollectorDashboard({ data, status, error, onRetry, onLogout }) {
       </div>
     )
   }
-  if (!data?.collectors) return <div style={{ color: 'var(--c-muted-2)', textAlign: 'center', padding: 40 }}>No collection data available.</div>
-
-  const myName = data.collectors[0]?.name || 'Unknown'
-  const myData = data.collectors.find(c => c.name === myName) || data.collectors[0]
+  const collectorList = Array.isArray(data?.collectors) ? data.collectors : []
+  const myName = collectorList[0]?.name || 'Collector'
+  const myData = collectorList.find(c => c.name === myName) || collectorList[0]
+    || { name: myName, income: 0, expense: 0, count: 0, transactions: [] }
 
   return (
     <div className="page">
