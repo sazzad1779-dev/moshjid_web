@@ -269,7 +269,11 @@ supports one `resource`:
   cover outstanding balances through the payment month, oldest first. Staff can choose
   specific months or use `advanceThrough` in `YYYY-MM` format to extend automatic
   allocation. For a member with a monthly amount and no prior dues or payments, the
-  transaction month starts the schedule. Apply
+  transaction month starts the schedule. Specific-month payments keep the member's
+  current monthly rate unless an admin explicitly sets `confirmMonthlyAmount: true`;
+  that splits the payment evenly across the selected months (with cent rounding), sets
+  each selected due to that share, and updates `profiles.monthly_amount`. The same flag
+  is accepted by `/api/dues-preview`, which also returns `currentMonthlyAmount`. Apply
   `migrations/003_automatic_dues_allocations.sql` before deploying. Admins can `POST` to
   `resource=dues-refresh` to process existing confirmed Imam Hadya transactions whose
   `monthly_due_id` is null. The refresh creates or finds the due for each transaction's

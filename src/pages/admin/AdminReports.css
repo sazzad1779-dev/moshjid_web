@@ -1,0 +1,85 @@
+.report-controls .admin-overview-filters { flex-wrap: wrap; }
+.report-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--c-muted); }
+
+.report-sheet {
+  --in: #15803d;
+  --out: #c2410c;
+  background: #fff;
+  color: #1f2937;
+  width: 210mm;
+  max-width: 100%;
+  margin: 16px auto;
+  padding: 12mm;
+  box-sizing: border-box;
+  box-shadow: 0 2px 16px rgb(0 0 0 / 0.12);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.report-empty { text-align: center; padding: 40px 0; }
+.report-header { display: flex; gap: 12px; align-items: center; border-bottom: 2px solid #1f2937; padding-bottom: 8px; }
+.report-header img { width: 44px; height: 44px; }
+.report-header div { flex: 1; }
+.report-header h1 { font-size: 17px; margin: 0; }
+.report-header p { margin: 2px 0 0; }
+.report-header small { align-self: flex-start; color: #6b7280; }
+.report-bn { color: #4b5563; }
+
+.report-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: 6px; margin: 10px 0; }
+.report-kpi { border: 1px solid #d1d5db; border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+.report-kpi span { font-size: 10px; color: #4b5563; }
+.report-kpi strong { font-size: 14px; }
+.report-kpi small { font-size: 9px; color: #6b7280; }
+.report-kpi.in strong { color: var(--in); }
+.report-kpi.out strong { color: var(--out); }
+.report-kpis--single { grid-auto-flow: row; }
+.report-kpis--single .report-kpi { padding: 10px 12px; }
+.report-kpis--single .report-kpi strong { font-size: 22px; }
+.report-kpis--single .report-kpi small { font-size: 10.5px; }
+
+.report-summary { background: #f3f4f6; border-radius: 6px; padding: 8px 10px; margin: 0 0 10px; }
+.report-summary p { margin: 0; }
+.report-summary p + p { margin-top: 4px; }
+.report-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); grid-auto-flow: column; gap: 14px; }
+.report-block { margin-bottom: 10px; break-inside: avoid; }
+.report-block h2 { font-size: 12px; margin: 0 0 4px; border-bottom: 1px solid #d1d5db; padding-bottom: 2px; }
+.report-block h3 { font-size: 11px; margin: 6px 0 2px; }
+.report-insights ul { margin: 0; padding-left: 16px; }
+.report-insights li { margin-bottom: 2px; }
+
+.report-table { width: 100%; border-collapse: collapse; }
+.report-table th, .report-table td { padding: 2px 4px; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: middle; }
+.report-table th { font-size: 10px; color: #4b5563; font-weight: 600; }
+.report-table tfoot td { font-weight: 700; border-top: 1.5px solid #1f2937; border-bottom: 0; }
+.report-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.report-table .neg { color: var(--out); }
+.report-table.compact td { font-size: 10px; }
+.report-table tr { break-inside: avoid; }
+.report-table .report-subrow td { font-size: 10px; color: #4b5563; }
+.report-table .report-subrow td:first-child { padding-left: 18px; }
+.report-table .report-subrow td:first-child::before { content: '↳ '; color: #9ca3af; }
+.report-bar-col { width: 32%; }
+
+.report-sheet .bar { height: 4px; border-radius: 2px; margin: 1px 0; min-width: 1px; }
+.report-sheet .bar.in, .report-sheet .dot.in { background: var(--in); }
+.report-sheet .bar.out, .report-sheet .dot.out { background: var(--out); }
+.report-sheet .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 3px 0 6px; }
+
+.report-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 6px; border-top: 1px solid #d1d5db; color: #4b5563; font-size: 10px; }
+
+.report-transactions { break-inside: auto; }
+.report-transactions-meta { margin: 0 0 4px; color: #6b7280; font-size: 10px; }
+.report-transactions-table thead { display: table-header-group; }
+.report-transactions-table small { display: block; margin-top: 1px; color: #6b7280; font-size: 9px; }
+
+@media print {
+  @page { size: A4; margin: 10mm; }
+  /* Drop page chrome so it can't add blank pages; the rest is only hidden. */
+  .admin-sidebar, .page-heading, .report-controls, .footer { display: none !important; }
+  body * { visibility: hidden; }
+  .report-sheet, .report-sheet * { visibility: visible; }
+  .report-sheet { position: absolute; left: 0; top: 0; margin: 0; padding: 0; box-shadow: none; width: 100%; }
+  .report-sheet * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .report-transactions { break-before: page; }
+  .report-table thead { display: table-header-group; }
+}
+

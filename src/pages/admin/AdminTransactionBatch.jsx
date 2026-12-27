@@ -21,6 +21,7 @@ function newRow(previous = {}, key = 1) {
     description: '',
     dueMonths: [],
     dueYear: '',
+    confirmMonthlyAmount: false,
   }
 }
 
@@ -118,7 +119,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
 
   const applyToAll = (field, value, label) => {
     setError(null)
-    setRows(current => current.map(row => ({ ...row, [field]: value, ...(field === 'date' && { advanceThrough: '' }) })))
+    setRows(current => current.map(row => ({ ...row, [field]: value, ...(field === 'date' && { advanceThrough: '', confirmMonthlyAmount: false }) })))
     setBulkNotice(`${label} applied to ${rows.length} row${rows.length === 1 ? '' : 's'}.`)
   }
 
@@ -134,6 +135,7 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
       rows: rows.map(({ key, editingName, ...row }) => ({
         ...row, dueYear: row.dueYear || row.date.slice(0, 4),
         advanceThrough: isDuesRow(row) && !row.dueMonths.length ? row.advanceThrough : undefined,
+        confirmMonthlyAmount: isDuesRow(row) && row.dueMonths.length > 0 && Boolean(row.confirmMonthlyAmount),
       })),
     }
     setSubmission(batch)
@@ -219,15 +221,15 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                         <Fragment key={row.key}>
                           <tr className={rowError ? 'admin-batch-row-error' : undefined}>
                             <td>{number}</td>
-                            <td><MemberName row={row} number={number} onChange={set} /></td>
-                            <td><input aria-label={`Row ${number} date`} type="date" required value={row.date} onChange={event => set({ date: event.target.value, advanceThrough: '' })} /></td>
-                            <td><select aria-label={`Row ${number} type`} required value={row.type} onChange={event => set({ type: event.target.value, category: '', dueMonths: [], dueYear: '' })}>
+                            <td><MemberName row={row} number={number} onChange={fields => set({ ...fields, confirmMonthlyAmount: false })} /></td>
+                            <td><input aria-label={`Row ${number} date`} type="date" required value={row.date} onChange={event => set({ date: event.target.value, advanceThrough: '', confirmMonthlyAmount: false })} /></td>
+                            <td><select aria-label={`Row ${number} type`} required value={row.type} onChange={event => set({ type: event.target.value, category: '', dueMonths: [], dueYear: '', confirmMonthlyAmount: false })}>
                               <option value="">Choose</option>{types.map(type => <option key={type}>{type}</option>)}
                             </select></td>
-                            <td><select aria-label={`Row ${number} category`} required value={row.category} onChange={event => set({ category: event.target.value, dueMonths: [], dueYear: '' })}>
+                            <td><select aria-label={`Row ${number} category`} required value={row.category} onChange={event => set({ category: event.target.value, dueMonths: [], dueYear: '', confirmMonthlyAmount: false })}>
                               <option value="">Choose</option>{metadata?.transactionCategories?.filter(category => category.type === row.type).map(category => <option key={category.name}>{category.name}</option>)}
                             </select></td>
-                            <td><input aria-label={`Row ${number} amount in Taka`} inputMode="decimal" required pattern="[0-9]{1,12}(\.[0-9]{1,2})?" value={row.amount} onChange={event => set({ amount: event.target.value })} /></td>
+                            <td><input aria-label={`Row ${number} amount in Taka`} inputMode="decimal" required pattern="[0-9]{1,12}(\.[0-9]{1,2})?" value={row.amount} onChange={event => set({ amount: event.target.value, confirmMonthlyAmount: false })} /></td>
                             <td><select aria-label={`Row ${number} payment method`} required value={row.paymentMethod} onChange={event => set({ paymentMethod: event.target.value })}>
                               <option value="">Choose</option>{methods.map(method => <option key={method}>{method}</option>)}
                             </select></td>
@@ -253,18 +255,19 @@ export default function AdminTransactionBatch({ open, onClose, onSaved, metadata
                                         const value = monthIndex + 1
                                         return <label key={month}><input type="checkbox" checked={row.dueMonths.includes(value)} onChange={event => set({
                                           dueMonths: event.target.checked ? [...row.dueMonths, value] : row.dueMonths.filter(item => item !== value),
+                                          confirmMonthlyAmount: false,
                                         })} />{month}</label>
                                       })}
                                     </div>
-                                    {row.dueMonths.length > 0 && <label>Dues year (defaults to transaction year)<input inputMode="numeric" maxLength={4} placeholder={row.date.slice(0, 4)} value={row.dueYear} onChange={event => set({ dueYear: event.target.value })} /></label>}
-                                    <small>Without a month selection, the payment covers the oldest unpaid dues first.</small>
+                                    {row.dueMonths.length > 0 && <label>Dues year (defaults to transaction year)<input inputMode="numeric" maxLength={4} placeholder={row.date.slice(0, 4)} value={row.dueYear} onChange={event => set({ dueYear: event.target.value, confirmMonthlyAmount: false })} /></label>}
+                                    <small>Without a month selection, the payment covers the oldest unpaid dues first. Confirm in the preview to split it evenly and update the member’s monthly amount.</small>
                                     {row.donorName.trim() && !row.memberId && <small> A typed name uses an existing matching member or creates one.</small>}
                                   </>
                                 )}
                               </details>
                               {isDue && (row.editingName
                                 ? <div className="dues-payment-preview">Select a member or leave the name field to preview dues months.</div>
-                                : <DuesAllocationPreview row={row} preview={duesPreviews[number - 1]} onAdvanceThrough={advanceThrough => set({ advanceThrough })} />)}
+                                : <DuesAllocationPreview row={row} preview={duesPreviews[number - 1]} onAdvanceThrough={advanceThrough => set({ advanceThrough })} onConfirmMonthlyAmount={confirmMonthlyAmount => set({ confirmMonthlyAmount })} />)}
                               {rowError && <p className="admin-batch-error" role="alert">Row {number}. {error.message}</p>}
                             </td>
                           </tr>

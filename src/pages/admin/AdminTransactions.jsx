@@ -26,6 +26,7 @@ const EMPTY_TRANSACTION = {
   memberId: null,
   dueMonths: [],
   dueYear: '',
+  confirmMonthlyAmount: false,
 }
 
 export default function AdminTransactions({ transactionForm, memberId, onChanged }) {
@@ -151,6 +152,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
       dueMonths: transaction.dueMonths || [],
       advanceThrough: '',
       dueYear: transaction.dueYear || Number((transaction.date || '').slice(0, 4)),
+      confirmMonthlyAmount: false,
     })
     setMutationError('')
     setMutationStatus('idle')
@@ -162,7 +164,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
 
   const saveEdit = async event => {
     event.preventDefault()
-    const { memberId, dueMonths, advanceThrough, ...fields } = editForm
+    const { memberId, dueMonths, advanceThrough, confirmMonthlyAmount, ...fields } = editForm
     const amount = Number(editForm.amount)
     if (isMonthlyDueCategory && !memberId && (editing.memberId || dueMonths.length || advanceThrough)) {
       setMutationError('Choose a member from the search results to assign this payment to monthly dues.')
@@ -179,6 +181,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
         body: JSON.stringify({
           ...fields,
           ...(allocationChanged && { dueMonths }),
+          ...(isMonthlyDueCategory && allocationChanged && dueMonths.length > 0 && confirmMonthlyAmount && { confirmMonthlyAmount: true }),
           ...(isMonthlyDueCategory && allocationChanged && !dueMonths.length && { advanceThrough }),
           ...(memberId !== editing.memberId && { memberId }),
           donorName: memberId ? '' : fields.donorName,
@@ -212,10 +215,14 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
     return 'This transaction was removed from the transaction list and financial reports.'
   }
 
-  const updateForm = (key, value) => setEditForm(current => ({ ...current, [key]: value }))
+  const confirmableFields = ['date', 'type', 'category', 'amount', 'donorName', 'memberId', 'dueMonths', 'dueYear']
+  const updateForm = (key, value) => setEditForm(current => ({
+    ...current, [key]: value, ...(confirmableFields.includes(key) && { confirmMonthlyAmount: false }),
+  }))
   const isMonthlyDueCategory = editForm.type === 'income' && /^imam hadi?ya$/i.test(editForm.category.trim())
 
   const allocationChanged = editing && (reapplyDues || Boolean(editForm.advanceThrough)
+    || Boolean(editForm.confirmMonthlyAmount)
     || editForm.dueMonths.join() !== (editing.dueMonths || []).join()
     || (editForm.dueMonths.length > 0 && Number(editForm.dueYear) !== editing.dueYear)
     || Number(editForm.amount) !== editing.amount
@@ -359,15 +366,15 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
             <form onSubmit={saveEdit}>
               <div className="admin-form admin-form--transaction">
                 <label>Date<input type="date" required value={editForm.date} onChange={event => {
-                  setEditForm(current => ({ ...current, date: event.target.value, advanceThrough: '', dueYear: current.dueMonths.length ? current.dueYear : Number(event.target.value.slice(0, 4)) }))
+                  setEditForm(current => ({ ...current, date: event.target.value, confirmMonthlyAmount: false, advanceThrough: '', dueYear: current.dueMonths.length ? current.dueYear : Number(event.target.value.slice(0, 4)) }))
                 }} /></label>
                 <label>Type<select required disabled={metadataStatus !== 'ready'} value={editForm.type} onChange={event => {
-                  setEditForm(current => ({ ...current, type: event.target.value, category: '', dueMonths: [] }))
+                  setEditForm(current => ({ ...current, type: event.target.value, category: '', dueMonths: [], confirmMonthlyAmount: false }))
                 }}>{
                   Array.from(new Set([...(metadata?.transactionTypes || []), editForm.type].filter(Boolean))).map(value => <option key={value} value={value}>{value}</option>)
                 }</select></label>
                 <label>Category<select required disabled={metadataStatus !== 'ready'} value={editForm.category} onChange={event => {
-                  setEditForm(current => ({ ...current, category: event.target.value, dueMonths: [] }))
+                  setEditForm(current => ({ ...current, category: event.target.value, dueMonths: [], confirmMonthlyAmount: false }))
                 }}>
                   <option value="">— Select —</option>
                   {Array.from(new Set([
@@ -406,7 +413,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
                         </div>
                       </details>
                       <small>{editForm.dueMonths.length
-                        ? 'Choose a member to assign this payment to the selected months.'
+                        ? 'Confirm in the preview to split the payment evenly and update the member’s monthly amount.'
                         : 'Without a month selection, the payment covers the oldest unpaid dues first.'}</small>
                     </label>
                     {!editForm.dueMonths.length && (
@@ -425,7 +432,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
                   <div className="transaction-member-search">
                     <input maxLength={500} value={editForm.donorName} onChange={event => {
                       const donorName = event.target.value
-                      setEditForm(current => ({ ...current, donorName, memberId: null }))
+                      setEditForm(current => ({ ...current, donorName, memberId: null, confirmMonthlyAmount: false }))
                       setEditMemberQuery(donorName)
                     }} />
                     {editMemberSuggestions.length > 0 && (
@@ -437,7 +444,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
                             role="option"
                             aria-selected={false}
                             onClick={() => {
-                              setEditForm(current => ({ ...current, donorName: member.fullName, memberId: member.id }))
+                              setEditForm(current => ({ ...current, donorName: member.fullName, memberId: member.id, confirmMonthlyAmount: false }))
                               setEditMemberQuery('')
                               setEditMemberSuggestions([])
                               setEditMemberSearchStatus('idle')
@@ -462,7 +469,7 @@ export default function AdminTransactions({ transactionForm, memberId, onChanged
                 <label className="admin-form--transaction-note">Description<textarea rows={3} maxLength={5000} placeholder={editing.description || editForm.category} value={editForm.note} onChange={event => updateForm('note', event.target.value)} /></label>
               </div>
               {isMonthlyDueCategory && (allocationChanged
-                ? <DuesPaymentPreview row={editForm} transactionId={editing.id} onAdvanceThrough={value => updateForm('advanceThrough', value)} />
+                ? <DuesPaymentPreview row={editForm} transactionId={editing.id} onAdvanceThrough={value => updateForm('advanceThrough', value)} onConfirmMonthlyAmount={value => updateForm('confirmMonthlyAmount', value)} />
                 : editing.allocations?.length > 0 && <p>Currently applied to {editing.allocations.map(formatDuesAllocation).join(', ')}.</p>)}
               {metadataStatus === 'loading' && <div className="admin-data-status" role="status">Loading form choices…</div>}
               {metadataStatus === 'error' && <div className="admin-data-status admin-data-status--error" role="alert">We couldn’t load the choices for this form. {metadataError}</div>}

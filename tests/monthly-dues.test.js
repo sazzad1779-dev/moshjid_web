@@ -20,7 +20,7 @@ test('Imam Hadiya covers outstanding dues first and respects explicit months', {
       CREATE TEMP TABLE profiles (
         id uuid PRIMARY KEY, monthly_amount numeric, full_name text,
         role text DEFAULT 'member', status text DEFAULT 'active', is_deleted boolean DEFAULT false,
-        collector_id uuid, created_at timestamptz DEFAULT now(),
+        collector_id uuid, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(),
         approval_status text DEFAULT 'approved', member_code text, phone text, email text
       );
       SET LOCAL search_path TO pg_temp, public;
@@ -51,12 +51,12 @@ test('Imam Hadiya covers outstanding dues first and respects explicit months', {
         VALUES ('legacy', '00000000-0000-0000-0000-000000000001', '2026-10-05', 40, 'confirmed', 1),
                ('september', '00000000-0000-0000-0000-000000000003', '2026-09-05', 100, 'confirmed', 1);
     `)
-    const add = async (id, amount, periods, category = 1, member = '00000000-0000-0000-0000-000000000001', advanceThrough) => {
+    const add = async (id, amount, periods, category = 1, member = '00000000-0000-0000-0000-000000000001', advanceThrough, confirmMonthlyAmount = false) => {
       await client.query(
         "INSERT INTO transactions (id, member_id, date, amount, status, category_id) VALUES ($1, $2, '2026-11-12', $3, 'confirmed', $4)",
         [id, member, amount, category]
       )
-      await syncMonthlyDueForTransaction(client, id, periods, advanceThrough)
+      await syncMonthlyDueForTransaction(client, id, periods, advanceThrough, confirmMonthlyAmount)
     }
     const allocations = async id => {
       const { rows } = await client.query(
@@ -156,6 +156,75 @@ test('Imam Hadiya covers outstanding dues first and respects explicit months', {
     assert.deepEqual(receipts.rows.map(({ id, description, allocations }) => ({ id, description, allocations })), [
       { id: 'catch-up-august', description: 'Imam Hadiya payment', allocations: [{ period: '2026-11-01', amount: '100' }] },
     ])
+
+    const jibon = '00000000-0000-0000-0000-000000000005'
+    const jibonPeriods = ['2026-10-01', '2026-11-01', '2026-12-01']
+    const jibonBase = { memberId: jibon, name: '', date: '2026-10-26', amount: '60' }
+    await client.query("INSERT INTO profiles (id, full_name, monthly_amount) VALUES ($1, 'Md Jibon', 50)", [jibon])
+    await add('jibon-first', 50, ['2026-09-01'], 1, jibon)
+    assert.deepEqual(await allocations('jibon-first'), [['2026-09-01', 50, false]])
+    const [jibonOld] = await getDuesPreviews(client, [{ ...jibonBase, periods: jibonPeriods }], { role: 'admin' })
+    const [jibonConfirmed] = await getDuesPreviews(client, [
+      { ...jibonBase, periods: jibonPeriods, confirmMonthlyAmount: true },
+    ], { role: 'admin' })
+    const [jibonThirds] = await getDuesPreviews(client, [
+      { ...jibonBase, amount: '100', periods: jibonPeriods, confirmMonthlyAmount: true },
+    ], { role: 'admin' })
+    const [jibonTooSmall] = await getDuesPreviews(client, [
+      { ...jibonBase, amount: '0.02', periods: jibonPeriods, confirmMonthlyAmount: true },
+    ], { role: 'admin' })
+    assert.deepEqual(previewMonths(jibonOld), [['2026-10-01', 50, 'paid'], ['2026-11-01', 10, 'partial']])
+    assert.deepEqual(previewMonths(jibonConfirmed), [
+      ['2026-10-01', 20, 'paid'], ['2026-11-01', 20, 'paid'], ['2026-12-01', 20, 'paid'],
+    ])
+    assert.deepEqual(previewMonths(jibonThirds), [
+      ['2026-10-01', 33.33, 'paid'], ['2026-11-01', 33.34, 'paid'], ['2026-12-01', 33.33, 'paid'],
+    ])
+    assert.equal(Number(jibonThirds.remaining), 0)
+    assert.match(jibonTooSmall.error, /Invalid monthly amount confirmation/)
+    assert.equal(jibonOld.currentMonthlyAmount, 50)
+    assert.equal(Number(jibonConfirmed.remaining), 0)
+    await add('jibon-confirmed', 60, jibonPeriods, 1, jibon, undefined, true)
+    assert.deepEqual(await allocations('jibon-confirmed'), [
+      ['2026-10-01', 20, false], ['2026-11-01', 20, false], ['2026-12-01', 20, false],
+    ])
+    assert.equal((await client.query('SELECT monthly_amount::text FROM profiles WHERE id = $1', [jibon])).rows[0].monthly_amount, '20')
+    const jibonDues = await client.query(
+      "SELECT period::text, amount_due::text, amount_paid::text, status::text FROM monthly_dues WHERE member_id = $1 ORDER BY period",
+      [jibon]
+    )
+    assert.deepEqual(jibonDues.rows.map(row => ({
+      ...row, amount_due: Number(row.amount_due), amount_paid: Number(row.amount_paid),
+    })), [
+      { period: '2026-09-01', amount_due: 50, amount_paid: 50, status: 'paid' },
+      { period: '2026-10-01', amount_due: 20, amount_paid: 20, status: 'paid' },
+      { period: '2026-11-01', amount_due: 20, amount_paid: 20, status: 'paid' },
+      { period: '2026-12-01', amount_due: 20, amount_paid: 20, status: 'paid' },
+    ])
+
+    const storedMember = '00000000-0000-0000-0000-000000000006'
+    const storedPeriods = ['2026-11-01', '2026-12-01', '2027-01-01']
+    await client.query('INSERT INTO profiles (id, monthly_amount) VALUES ($1, 50)', [storedMember])
+    await client.query(
+      `INSERT INTO monthly_dues (member_id, period, amount_due, amount_paid, status)
+       VALUES ($1, '2026-11-01', 50, 0, 'unpaid'),
+              ($1, '2026-12-01', 50, 0, 'unpaid'),
+              ($1, '2027-01-01', 50, 0, 'unpaid')`,
+      [storedMember]
+    )
+    await add('stored-confirm', 60, storedPeriods, 1, storedMember, undefined, true)
+    const storedDues = await client.query(
+      'SELECT period::text, amount_due::text, amount_paid::text, status::text FROM monthly_dues WHERE member_id = $1 ORDER BY period',
+      [storedMember]
+    )
+    assert.deepEqual(storedDues.rows.map(row => ({
+      ...row, amount_due: Number(row.amount_due), amount_paid: Number(row.amount_paid),
+    })), [
+      { period: '2026-11-01', amount_due: 20, amount_paid: 20, status: 'paid' },
+      { period: '2026-12-01', amount_due: 20, amount_paid: 20, status: 'paid' },
+      { period: '2027-01-01', amount_due: 20, amount_paid: 20, status: 'paid' },
+    ])
+    assert.equal((await client.query('SELECT monthly_amount::text FROM profiles WHERE id = $1', [storedMember])).rows[0].monthly_amount, '20')
 
   } finally {
     await client.end()

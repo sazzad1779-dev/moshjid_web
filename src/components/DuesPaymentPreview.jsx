@@ -4,7 +4,7 @@ import { formatDate, formatDuesAmount, formatMonthLabel } from '../utils/formatt
 const statusLabel = { paid: 'Will be paid', partial: 'Will be partially paid', applied: 'Will receive payment' }
 
 export function duesPreviewPayment(row, transactionId) {
-  const { memberId, donorName, date, amount, dueMonths, dueYear, advanceThrough } = row
+  const { memberId, donorName, date, amount, dueMonths, dueYear, advanceThrough, confirmMonthlyAmount } = row
   const value = String(Number(amount))
   const name = memberId ? '' : donorName.trim()
   const year = Number(dueYear || date.slice(0, 4))
@@ -13,6 +13,7 @@ export function duesPreviewPayment(row, transactionId) {
   return {
     memberId: memberId || '', name, date, amount: value, months: dueMonths, year, transactionId,
     advanceThrough: dueMonths.length ? undefined : advanceThrough,
+    confirmMonthlyAmount: dueMonths.length > 0 && Boolean(confirmMonthlyAmount),
   }
 }
 
@@ -51,17 +52,28 @@ export function useDuesPreviews(payments) {
   })
 }
 
-export default function DuesPaymentPreview({ row, transactionId, onAdvanceThrough }) {
+export default function DuesPaymentPreview({ row, transactionId, onAdvanceThrough, onConfirmMonthlyAmount }) {
   const [preview] = useDuesPreviews([duesPreviewPayment(row, transactionId)])
-  return <DuesAllocationPreview row={row} preview={preview} onAdvanceThrough={onAdvanceThrough} />
+  return <DuesAllocationPreview row={row} preview={preview} onAdvanceThrough={onAdvanceThrough} onConfirmMonthlyAmount={onConfirmMonthlyAmount} />
 }
 
-export function DuesAllocationPreview({ row, preview, onAdvanceThrough }) {
+export function DuesAllocationPreview({ row, preview, onAdvanceThrough, onConfirmMonthlyAmount }) {
   const hasRemainder = Number(preview?.remaining) > 0
   const showAdvance = !row.dueMonths.length && (row.advanceThrough || (hasRemainder && !preview.needsMonthlyAmount))
   const firstAllocation = preview?.months?.[0]?.period
   const skipsOlderMonths = row.dueMonths.length > 0 && firstAllocation
     && preview.outstanding?.some(({ period }) => period < firstAllocation)
+  const selectedMonthCount = row.dueMonths.length
+  const amount = Number(row.amount)
+  const cents = Math.round(amount * 100)
+  const perMonth = selectedMonthCount > 0 && Number.isFinite(cents) && cents >= selectedMonthCount
+    ? Math.round(cents / selectedMonthCount) / 100
+    : null
+  const currentMonthlyAmount = preview?.currentMonthlyAmount ?? null
+  const showConfirm = Boolean(onConfirmMonthlyAmount) && perMonth > 0 && preview?.months?.length > 0 && !preview.error
+  const confirmLabel = currentMonthlyAmount !== null && currentMonthlyAmount !== perMonth
+    ? `Change member’s monthly amount from ${formatDuesAmount(currentMonthlyAmount)} to ${formatDuesAmount(perMonth)}`
+    : `Use ${formatDuesAmount(perMonth)} as the monthly amount for the selected months`
   return (
     <div className="dues-payment-preview">
       <div role="status">
@@ -92,6 +104,13 @@ export function DuesAllocationPreview({ row, preview, onAdvanceThrough }) {
           </p>
         )}
       </div>
+      {showConfirm && (
+        <label className="dues-payment-preview__confirm">
+          <input type="checkbox" checked={Boolean(row.confirmMonthlyAmount)}
+            onChange={event => onConfirmMonthlyAmount(event.target.checked)} />
+          {confirmLabel} ({formatDuesAmount(amount)} ÷ {selectedMonthCount} month{selectedMonthCount === 1 ? '' : 's'})
+        </label>
+      )}
       {showAdvance && (
         <label>Apply through month
           <input type="month" max="2200-12" min={row.date.slice(0, 7)}

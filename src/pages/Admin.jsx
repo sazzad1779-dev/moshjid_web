@@ -21,7 +21,7 @@ const DUE_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
 function TransactionForm({ enteredBy, onSaved }) {
   const { role } = useAuth()
   const today = new Date().toISOString().split('T')[0]
-  const empty = { date: today, type: 'income', category: '', description: '', amount: '', paymentMethod: 'cash', notes: '', donorName: '', memberId: '', createMember: false, dueMonths: [], dueYear: Number(today.slice(0, 4)) }
+  const empty = { date: today, type: 'income', category: '', description: '', amount: '', paymentMethod: 'cash', notes: '', donorName: '', memberId: '', createMember: false, dueMonths: [], dueYear: Number(today.slice(0, 4)), confirmMonthlyAmount: false }
   const [form, setForm] = useState(empty)
   const [status, setStatus] = useState(null)
   const [errMsg, setErrMsg] = useState('')
@@ -35,7 +35,8 @@ function TransactionForm({ enteredBy, onSaved }) {
   const [memberDetailError, setMemberDetailError] = useState('')
   const { data: metadata, status: metadataStatus, error: metadataError } = useMetadata()
 
-  const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  const confirmableFields = ['date', 'type', 'category', 'amount', 'donorName', 'memberId', 'dueMonths', 'dueYear']
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v, ...(confirmableFields.includes(k) && { confirmMonthlyAmount: false }) }))
   useEffect(() => {
     const query = memberQuery.trim()
     if (query.length < 2) {
@@ -113,7 +114,7 @@ function TransactionForm({ enteredBy, onSaved }) {
       const res = await fetch('/api/add-transaction', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, advanceThrough: isMonthlyDueCategory && !form.dueMonths.length ? form.advanceThrough : undefined, createMember: !isMonthlyDueCategory && !form.memberId && !!form.donorName.trim() && form.createMember, type: selectedType, paymentMethod: selectedPaymentMethod, enteredBy })
+        body: JSON.stringify({ ...form, confirmMonthlyAmount: hasSelectedMonths && form.confirmMonthlyAmount && ['admin', 'super_admin'].includes(role), advanceThrough: isMonthlyDueCategory && !form.dueMonths.length ? form.advanceThrough : undefined, createMember: !isMonthlyDueCategory && !form.memberId && !!form.donorName.trim() && form.createMember, type: selectedType, paymentMethod: selectedPaymentMethod, enteredBy })
       })
       const data = await readJsonResponse(res, 'We couldn’t save the transaction. Try again. If the problem continues, contact the site administrator.')
       setStatus('success')
@@ -193,7 +194,7 @@ function TransactionForm({ enteredBy, onSaved }) {
           <div>
             <label style={lbl}>Date / তারিখ *</label>
             <input type="date" required value={form.date} onChange={e => {
-              setForm(current => ({ ...current, date: e.target.value, advanceThrough: '', dueYear: current.dueMonths.length ? current.dueYear : Number(e.target.value.slice(0, 4)) }))
+              setForm(current => ({ ...current, date: e.target.value, confirmMonthlyAmount: false, advanceThrough: '', dueYear: current.dueMonths.length ? current.dueYear : Number(e.target.value.slice(0, 4)) }))
             }} {...inp()} />
           </div>
           <div>
@@ -312,7 +313,7 @@ function TransactionForm({ enteredBy, onSaved }) {
               </details>
               <small style={{ display: 'block', marginTop: 6, color: 'var(--c-muted)', fontSize: 12 }}>
                 {form.dueMonths.length
-                  ? 'The payment covers balances in the selected months in order. If none has a known amount, the payment is split evenly.'
+                  ? 'The payment covers selected months in order. Confirm in the preview to split it evenly and update the member’s monthly amount.'
                   : 'Without a month selection, the payment covers the oldest unpaid dues first.'}
               </small>
             </div>
@@ -346,7 +347,7 @@ function TransactionForm({ enteredBy, onSaved }) {
           </div>
         </div>
 
-        {isMonthlyDueCategory && <DuesPaymentPreview row={form} onAdvanceThrough={value => set('advanceThrough', value)} />}
+        {isMonthlyDueCategory && <DuesPaymentPreview row={form} onAdvanceThrough={value => set('advanceThrough', value)} onConfirmMonthlyAmount={['admin', 'super_admin'].includes(role) ? value => set('confirmMonthlyAmount', value) : undefined} />}
 
         <div>
           <label style={lbl}>Additional Notes / অতিরিক্ত মন্তব্য</label>

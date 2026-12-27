@@ -162,7 +162,7 @@ export default async function handler(req, res) {
 }
 
 export async function submitTransaction(body, res, session, submission = null) {
-  const { date, type, category, description, amount, paymentMethod, enteredBy, notes, donorName, memberId, createMember = false, dueMonths = [], dueYear } = body || {}
+  const { date, type, category, description, amount, paymentMethod, enteredBy, notes, donorName, memberId, createMember = false, dueMonths = [], dueYear, confirmMonthlyAmount = false } = body || {}
 
   if (!date || !type || !category || !amount || !enteredBy) {
     res.status(400).json({ error: 'Missing required fields' })
@@ -189,6 +189,20 @@ export async function submitTransaction(body, res, session, submission = null) {
       || new Set(dueMonths).size !== dueMonths.length) {
     res.status(400).json({ error: 'Invalid month selection' })
     return
+  }
+  if (typeof confirmMonthlyAmount !== 'boolean') {
+    res.status(400).json({ error: 'Invalid monthly amount confirmation' })
+    return
+  }
+  if (confirmMonthlyAmount) {
+    if (!['admin', 'super_admin'].includes(session.role)) {
+      res.status(403).json({ error: 'Only admins can update a member’s monthly amount.' })
+      return
+    }
+    if (!dueMonths.length || !isImamHadyaIncome) {
+      res.status(400).json({ error: 'Invalid monthly amount confirmation. Select dues months for an Imam Hadiya income payment.' })
+      return
+    }
   }
   const selectedDuePeriods = []
   if (dueMonths.length) {
@@ -238,6 +252,7 @@ export async function submitTransaction(body, res, session, submission = null) {
     const payloadHash = submission && createHash('sha256').update(JSON.stringify([
       date, type, category, description, amount, paymentMethod, notes, donorName,
       memberId, createMember, dueMonths, dueYear, ...(advanceThrough ? [advanceThrough] : []),
+      ...(confirmMonthlyAmount ? ['confirmMonthlyAmount'] : []),
     ])).digest('hex')
     const client = await pool.connect()
     let inserted = null
@@ -310,7 +325,7 @@ export async function submitTransaction(body, res, session, submission = null) {
         inserted = rows[0]
       }
       if (!inserted) throw new Error('Could not allocate a unique receipt number')
-      await syncMonthlyDueForTransaction(client, inserted.id, selectedDuePeriods, advanceThrough)
+      await syncMonthlyDueForTransaction(client, inserted.id, selectedDuePeriods, advanceThrough, confirmMonthlyAmount)
       response = { success: true, id: inserted.id, receiptNumber: inserted.receipt_number, memberId: selectedMemberId, newMember: isNewMember }
       if (submission) {
         await client.query(

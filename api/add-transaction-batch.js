@@ -20,7 +20,7 @@ class BatchError extends Error {
 
 function validateRow(input, index) {
   const row = index + 1
-  const { date, type, category, amount, paymentMethod, donorName = '', memberId = '', description = '', dueMonths = [], dueYear } = input || {}
+  const { date, type, category, amount, paymentMethod, donorName = '', memberId = '', description = '', dueMonths = [], dueYear, confirmMonthlyAmount = false } = input || {}
   const dateValue = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date) : NaN
   if (!Number.isFinite(dateValue) || date.startsWith('0000') || new Date(dateValue).toISOString().slice(0, 10) !== date) {
     throw new BatchError('Enter a valid transaction date.', row)
@@ -39,6 +39,9 @@ function validateRow(input, index) {
   }
   if (typeof description !== 'string' || description.length > 5000) {
     throw new BatchError('Enter a description of up to 5,000 characters.', row)
+  }
+  if (typeof confirmMonthlyAmount !== 'boolean') {
+    throw new BatchError('Invalid monthly amount confirmation.', row)
   }
   const isMonthlyDue = type === 'income' && /^imam hadi?ya$/i.test(category.trim())
   const donor = donorName.trim()
@@ -60,8 +63,12 @@ function validateRow(input, index) {
   if (advanceThrough && (periods.length || !isMonthlyDue || (!memberId && !donor))) {
     throw new BatchError('Use automatic dues allocation with a member to select an advance month.', row)
   }
+  if (confirmMonthlyAmount && (!periods.length || !isMonthlyDue || (!memberId && !donor))) {
+    throw new BatchError('Invalid monthly amount confirmation. Select a member and dues months for an Imam Hadiya income payment.', row)
+  }
   return { date, type, category, amount, paymentMethod, donor, memberId, description: description.trim(), isMonthlyDue, periods,
     ...(advanceThrough && { advanceThrough }),
+    ...(confirmMonthlyAmount && { confirmMonthlyAmount }),
   }
 }
 
@@ -123,7 +130,7 @@ export async function saveTransactionBatch(pool, session, id, inputs) {
       if (!inserted) throw new Error('Could not allocate a unique receipt number')
       if (row.isMonthlyDue && memberId) {
         try {
-          await syncMonthlyDueForTransaction(client, inserted.id, row.periods, row.advanceThrough)
+          await syncMonthlyDueForTransaction(client, inserted.id, row.periods, row.advanceThrough, row.confirmMonthlyAmount)
         } catch (error) {
           if (error.message.startsWith('Invalid ')) throw new BatchError(error.message, index + 1)
           throw error

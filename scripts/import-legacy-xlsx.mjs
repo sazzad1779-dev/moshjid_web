@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import pg from 'pg'
 
-const WORKBOOK = path.resolve(process.cwd(), '_মধ্য বেপারীপাড়া মোহাম্মদিয়া  জামে মসজিদ.xlsx')
+const WORKBOOK = path.resolve(process.cwd(), 'xlsx', '_মধ্য বেপারীপাড়া মোহাম্মদিয়া  জামে মসজিদ.xlsx')
 const APPLY = process.argv.includes('--apply')
 
 const MONTHS = {

@@ -168,7 +168,7 @@ const TRANSACTION_SELECT = `
     LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id`
 
 async function getTransactionInput(pool, body) {
-  const { id, date, type, category, amount, note, paymentMethod, donorName, memberId, dueMonths } = body || {}
+  const { id, date, type, category, amount, note, paymentMethod, donorName, memberId, dueMonths, confirmMonthlyAmount = false } = body || {}
   if (typeof id !== 'string' || id.length < 1 || id.length > 100) throw new Error('Invalid transaction id')
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid date')
   const parsedDate = new Date(`${date}T00:00:00.000Z`)
@@ -184,6 +184,7 @@ async function getTransactionInput(pool, body) {
   if (memberId != null && (typeof memberId !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(memberId))) {
     throw new Error('Invalid transaction member')
   }
+  if (typeof confirmMonthlyAmount !== 'boolean') throw new Error('Invalid monthly amount confirmation')
   if (dueMonths !== undefined && (!Array.isArray(dueMonths)
       || dueMonths.length > 12
       || dueMonths.some(month => !Number.isInteger(month) || month < 1 || month > 12)
@@ -202,6 +203,9 @@ async function getTransactionInput(pool, body) {
         .map(month => `${dueYear}-${String(month).padStart(2, '0')}-01`)
     }
   }
+  if (confirmMonthlyAmount && (!duePeriods?.length || type !== 'income' || !/^imam hadi?ya$/i.test(category.trim()))) {
+    throw new Error('Invalid monthly amount confirmation. Select dues months for an Imam Hadiya income payment.')
+  }
 
   return {
     id,
@@ -215,6 +219,7 @@ async function getTransactionInput(pool, body) {
     donorName: memberId ? null : donorName.trim() || null,
     memberId,
     duePeriods,
+    confirmMonthlyAmount,
   }
 }
 
@@ -536,7 +541,7 @@ async function updateTransaction(pool, body) {
     if (transaction.advanceThrough && (!transaction.duePeriods || transaction.duePeriods.length)) {
       throw new Error('Invalid advance month. Use automatic dues allocation.')
     }
-    await syncMonthlyDueForTransaction(client, result.rows[0].id, transaction.duePeriods, transaction.advanceThrough)
+    await syncMonthlyDueForTransaction(client, result.rows[0].id, transaction.duePeriods, transaction.advanceThrough, transaction.confirmMonthlyAmount)
     await client.query('COMMIT')
     return true
   } catch (error) {
@@ -730,6 +735,118 @@ async function getOverview(pool, searchParams) {
       memberCount: totals.member_count,
     },
     categories: categoryResult.rows.map(row => row.name),
+  }
+}
+
+async function getReport(pool, searchParams) {
+  const params = []
+  const where = addTransactionFilters(searchParams, params)
+  const from = `FROM transactions t
+       LEFT JOIN transaction_categories tc ON tc.id = t.category_id
+       LEFT JOIN profiles p ON p.id = t.member_id
+       LEFT JOIN monthly_dues legacy_due ON legacy_due.id = t.monthly_due_id
+      WHERE ${where}`
+  const contributor = "COALESCE(NULLIF(btrim(p.full_name), ''), NULLIF(btrim(t.donor_name), ''))"
+  const openingFrom = getDateParam(searchParams, 'from')
+  const includeTransactionsParam = searchParams.get('includeTransactions')
+  if (includeTransactionsParam !== null && !['true', 'false'].includes(includeTransactionsParam)) {
+    throw new Error('Invalid includeTransactions')
+  }
+  const includeTransactions = includeTransactionsParam === 'true'
+  const [categories, months, methods, contributors, expenses, extent, opening, transactions] = await Promise.all([
+    pool.query(
+      `SELECT COALESCE(tc.type::text, 'other') AS type, COALESCE(tc.name, 'Uncategorized') AS category,
+              count(*)::int AS count, sum(t.amount)::numeric AS amount, max(t.amount)::numeric AS largest,
+              count(DISTINCT date_trunc('month', t.date))::int AS active_months
+         ${from} GROUP BY 1, 2 ORDER BY amount DESC`,
+      params
+    ),
+    pool.query(
+      `SELECT to_char(date_trunc('month', t.date), 'YYYY-MM') AS month,
+              COALESCE(sum(t.amount) FILTER (WHERE tc.type::text = 'income'), 0)::numeric AS income,
+              COALESCE(sum(t.amount) FILTER (WHERE tc.type::text = 'expense'), 0)::numeric AS expense,
+              count(*)::int AS count
+         ${from} GROUP BY 1 ORDER BY 1`,
+      params
+    ),
+    pool.query(
+      `SELECT COALESCE(t.payment_method::text, 'cash') AS method, count(*)::int AS count, sum(t.amount)::numeric AS amount
+         ${from} GROUP BY 1 ORDER BY amount DESC`,
+      params
+    ),
+    pool.query(
+      `SELECT ${contributor} AS name, count(*)::int AS count, sum(t.amount)::numeric AS amount
+         ${from} AND tc.type::text = 'income' AND ${contributor} IS NOT NULL
+        GROUP BY 1 ORDER BY amount DESC LIMIT 5`,
+      params
+    ),
+    pool.query(
+      `SELECT t.date::text AS date, tc.name AS category, t.description, t.amount::numeric AS amount
+         ${from} AND tc.type::text = 'expense'
+          AND lower(btrim(tc.name)) NOT LIKE '%salary%'
+          AND regexp_replace(lower(btrim(tc.name)), 'hadiya$', 'hadya') !~ '(^| )hadya$'
+        ORDER BY t.amount DESC, t.date DESC LIMIT 5`,
+      params
+    ),
+    pool.query(
+      `SELECT min(t.date)::text AS first_date, max(t.date)::text AS last_date,
+              count(DISTINCT ${contributor}) FILTER (WHERE tc.type::text = 'income')::int AS contributor_count,
+              (SELECT count(*)::int FROM profiles WHERE role::text = 'member' AND is_deleted = false) AS member_count
+         ${from}`,
+      params
+    ),
+    // Opening balance covers all categories, so it is only meaningful for an unfiltered report with a start date.
+    openingFrom
+      ? pool.query(
+        `SELECT COALESCE(sum(CASE WHEN tc.type::text = 'income' THEN t.amount WHEN tc.type::text = 'expense' THEN -t.amount ELSE 0 END), 0)::numeric AS balance
+           FROM transactions t
+           LEFT JOIN transaction_categories tc ON tc.id = t.category_id
+          WHERE t.is_deleted = false AND t.amount > 0 AND t.date < $1::date`,
+        [openingFrom]
+      )
+      : Promise.resolve({ rows: [{ balance: 0 }] }),
+    includeTransactions
+      ? pool.query(
+        `SELECT t.id::text AS id,
+                to_char(t.date, 'YYYY-MM-DD') AS date,
+                COALESCE(tc.type::text, 'other') AS type,
+                COALESCE(tc.name, 'Uncategorized') AS category,
+                t.amount::numeric AS amount,
+                t.description AS note,
+                ${contributor} AS donor_name,
+                COALESCE(t.payment_method::text, 'cash') AS payment_method,
+                t.receipt_number
+           ${from}
+          ORDER BY t.date ASC, t.created_at ASC NULLS LAST, t.id ASC`,
+        params
+      )
+      : Promise.resolve({ rows: [] }),
+  ])
+  const num = rows => rows.map(row => ({ ...row, amount: Number(row.amount) }))
+  return {
+    categories: categories.rows.map(row => ({ ...row, amount: Number(row.amount), largest: Number(row.largest) })),
+    months: months.rows.map(row => ({ ...row, income: Number(row.income), expense: Number(row.expense) })),
+    methods: num(methods.rows),
+    contributors: num(contributors.rows),
+    largestExpenses: num(expenses.rows),
+    firstDate: extent.rows[0]?.first_date || null,
+    lastDate: extent.rows[0]?.last_date || null,
+    contributorCount: extent.rows[0]?.contributor_count || 0,
+    memberCount: extent.rows[0]?.member_count || 0,
+    openingBalance: Number(opening.rows[0]?.balance || 0),
+    ...(includeTransactions && {
+      transactions: transactions.rows.map(row => ({
+        id: row.id,
+        date: row.date,
+        type: row.type || 'other',
+        category: row.category || 'Uncategorized',
+        amount: Number(row.amount),
+        description: transactionDescription(row.note, row.category, row.type),
+        donorName: row.donor_name || '',
+        paymentMethod: row.payment_method || 'cash',
+        receiptNumber: row.receipt_number || '',
+      })),
+    }),
   }
 }
 
@@ -1438,7 +1555,7 @@ export default async function handler(req, res) {
     return
   }
 
-  if (!['overview', 'transactions', 'members', 'categories', 'dues', 'due-detail', 'dues-matrix', 'backup-settings'].includes(resource)) {
+  if (!['overview', 'report', 'transactions', 'members', 'categories', 'dues', 'due-detail', 'dues-matrix', 'backup-settings'].includes(resource)) {
     res.status(400).json({ error: 'Invalid resource' })
     return
   }
@@ -1457,6 +1574,8 @@ export default async function handler(req, res) {
     }
     const data = resource === 'overview'
       ? await getOverview(pool, searchParams)
+      : resource === 'report'
+      ? await getReport(pool, searchParams)
       : resource === 'transactions'
         ? await getTransactions(pool, searchParams, resource)
         : resource === 'members'
